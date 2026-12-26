@@ -1,4 +1,5 @@
-import os
+import logging
+import shutil
 import uuid
 from urllib.parse import quote
 
@@ -8,176 +9,116 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_db
-from app.models.schemas import DownloadInfoRequest, DownloadStartRequest, DownloadStartResponse, DownloadStatsResponse, VideoInfoResponse
+from app.middleware.rate_limiter import check_rate_limit
+from app.models.schemas import (
+    DownloadInfoRequest,
+    DownloadProgressResponse,
+    DownloadStartRequest,
+    DownloadStartResponse,
+    DownloadStatsResponse,
+    VideoInfoResponse,
+)
 from app.models.user import User
+from app.services import progress_manager, ytdlp
 from app.services.history_service import create_history_entry, get_download_stats
-from app.services.tiktok import download_tiktok, get_tiktok_info
-from app.services.youtube import download_youtube, get_youtube_info
-from app.services.vimeo import download_vimeo, get_vimeo_info
 from app.services.instagram import download_instagram, get_instagram_info
-from app.utils.dependencies import get_optional_current_user
-from app.utils.file_cleanup import schedule_cleanup
+from app.services.tiktok import download_tiktok, get_tiktok_info
+from app.services.vimeo import download_vimeo, get_vimeo_info
+from app.services.youtube import download_youtube, get_youtube_info
+from app.utils.dependencies import get_user_if_reachable
+from app.utils.errors import clean_error_message
 from app.utils.url_parser import detect_platform
 
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/download", tags=["download"])
 
-
-def _clean_error_message(exc: Exception) -> str:
-    raw_msg = str(exc)
-
-    if "https://github.com/yt-dlp" in raw_msg:
-        raw_msg = raw_msg.split("See  https://github.com")[0].split("See https://github.com")[0]
-
-    for prefix in ["ERROR: [youtube]", "ERROR: [tiktok]", "ERROR: [vimeo]", "ERROR: [Instagram]", "ERROR: [instagram]"]:
-        if prefix in raw_msg:
-            parts = raw_msg.split(prefix)
-            if len(parts) > 1:
-                raw_msg = parts[1].strip()
-                if ":" in raw_msg and len(raw_msg.split(":")[0].strip()) <= 25:
-                    raw_msg = raw_msg.split(":", 1)[1].strip()
-            break
-
-    msg_lower = raw_msg.lower()
-    if "private video" in msg_lower or "is private" in msg_lower or "empty media response" in msg_lower:
-        return "This video is private, restricted, or requires login."
-    if "sign in to confirm" in msg_lower or "please sign in" in msg_lower or "login required" in msg_lower:
-        return "This video requires authentication or sign-in."
-    if "requested format is not available" in msg_lower:
-        return "The requested quality or format is not available for this video."
-    if "video unavailable" in msg_lower or "post unavailable" in msg_lower or "not found" in msg_lower or "does not exist" in msg_lower:
-        return "The video is unavailable or has been removed."
-    if "copyright" in msg_lower:
-        return "This video cannot be downloaded due to a copyright claim."
-
-    clean = raw_msg.strip()
-    return clean if (clean and len(clean) > 3) else "An error occurred while processing the video. Please check the link and try again."
+MIN_FREE_BYTES = 2 * 1024**3
 
 
-@router.post("/info", response_model=VideoInfoResponse)
-async def get_video_info(payload: DownloadInfoRequest) -> VideoInfoResponse:
-    platform = detect_platform(payload.url)
-    if not platform:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid URL. Only TikTok, YouTube, Instagram, and Vimeo URLs are supported.",
-        )
-
+@router.post("/info", response_model=VideoInfoResponse, dependencies=[Depends(check_rate_limit)])
+async def get_video_info(payload: DownloadInfoRequest):
     try:
-        if platform == "tiktok":
-            info = await get_tiktok_info(payload.url)
-        elif platform == "youtube":
-            info = await get_youtube_info(payload.url)
-        elif platform == "instagram":
-            info = await get_instagram_info(payload.url)
-        else:
-            info = await get_vimeo_info(payload.url)
-        return VideoInfoResponse.model_validate(info)
+        match detect_platform(payload.url):
+            case "tiktok":
+                return await get_tiktok_info(payload.url)
+            case "youtube":
+                return await get_youtube_info(payload.url)
+            case "instagram":
+                return await get_instagram_info(payload.url)
+            case _:
+                return await get_vimeo_info(payload.url)
     except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=_clean_error_message(exc),
-        ) from exc
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, clean_error_message(exc)) from exc
 
 
-@router.post("/start", response_model=DownloadStartResponse)
+@router.post("/start", response_model=DownloadStartResponse, dependencies=[Depends(check_rate_limit)])
 async def start_download(
     payload: DownloadStartRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User | None = Depends(get_optional_current_user),
-) -> DownloadStartResponse:
+    user: User | None = Depends(get_user_if_reachable),
+):
+    if shutil.disk_usage(settings.temp_path).free < MIN_FREE_BYTES:
+        raise HTTPException(status.HTTP_507_INSUFFICIENT_STORAGE, "The server is out of disk space. Try again later.")
+    if user:
+        await db.commit()  # don't hold a database connection for the minutes a download can take
+
     platform = detect_platform(payload.url)
-    if not platform:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported URL")
-
+    wanted = (payload.url, payload.format, payload.quality, payload.progress_id)
+    progress_manager.start(payload.progress_id)
     try:
-        if platform == "tiktok":
-            result = await download_tiktok(payload.url, payload.format, payload.quality)
-        elif platform == "youtube":
-            result = await download_youtube(payload.url, payload.format, payload.quality)
-        elif platform == "instagram":
-            result = await download_instagram(payload.url, payload.format, payload.quality)
-        else:
-            result = await download_vimeo(payload.url, payload.format, payload.quality)
+        match platform:
+            case "tiktok":
+                result = await download_tiktok(*wanted)
+            case "youtube":
+                result = await download_youtube(*wanted)
+            case "instagram":
+                result = await download_instagram(*wanted)
+            case _:
+                result = await download_vimeo(*wanted)
+    except Exception as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, clean_error_message(exc)) from exc
+    finally:
+        progress_manager.finish(payload.progress_id)
 
-        cleanup_delay = getattr(settings, "CLEANUP_DELAY_SECONDS", 3600)
-        schedule_cleanup(result["file_path"], delay=cleanup_delay)
-
-        if user:
-            ip = request.client.host if request.client else None
+    if user:
+        try:
             await create_history_entry(
                 db,
                 user_id=user.id,
                 platform=platform,
                 original_url=payload.url,
-                video_title=result.get("title"),
-                thumbnail_url=result.get("thumbnail"),
-                duration=result.get("duration"),
+                video_title=result["title"],
+                thumbnail_url=result["thumbnail"],
+                duration=result["duration"],
                 file_format=payload.format,
                 quality=payload.quality,
-                file_size=result.get("file_size"),
-                ip_address=ip,
+                file_size=result["file_size"],
+                ip_address=request.client.host if request.client else None,
             )
+        except Exception:  # the file is ready, so a lost database connection must not take it away
+            logger.warning("Could not add a download to the history", exc_info=True)
 
-        base_download_url = request.url_for("serve_file", job_id=result["job_id"])
-        encoded_name = quote(result["filename"])
-        download_url = f"{base_download_url}?filename={encoded_name}"
+    link = request.url_for("serve_file", job_id=result["job_id"])
+    return DownloadStartResponse(**result, download_url=f"{link}?filename={quote(result['filename'])}")
 
-        return DownloadStartResponse(
-            job_id=result["job_id"],
-            download_url=str(download_url),
-            filename=result["filename"],
-            file_size=result.get("file_size"),
-            title=result.get("title"),
-            thumbnail=result.get("thumbnail"),
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=_clean_error_message(exc),
-        ) from exc
+
+@router.get("/progress/{progress_id}", response_model=DownloadProgressResponse)
+async def download_progress(progress_id: uuid.UUID):
+    """How a running download is going. "starting" until there is something to report."""
+    return progress_manager.get(progress_id) or DownloadProgressResponse()
 
 
 @router.get("/file/{job_id}", name="serve_file")
-async def serve_file(job_id: str, filename: str = "video.mp4") -> FileResponse:
-    try:
-        uuid.UUID(job_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid job ID") from exc
-
-    base_dir = settings.temp_path
-    existing_path: str | None = None
-    extension = "bin"
-    for ext in ("mp4", "mp3", "webm", "m4a", "mkv", "wav", "flac"):
-        candidate = base_dir / f"{job_id}.{ext}"
-        if candidate.exists() and candidate.is_file():
-            existing_path = str(candidate)
-            extension = ext
-            break
-
-    if not existing_path:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found or expired")
-
-    safe_filename = "".join(ch for ch in filename if ch.isalnum() or ch in ".-_ ").strip() or f"video.{extension}"
-    return FileResponse(
-        path=existing_path,
-        media_type="application/octet-stream",
-        filename=safe_filename,
-        headers={"X-File-Size": str(os.path.getsize(existing_path))},
-    )
+async def serve_file(job_id: uuid.UUID, filename: str = "") -> FileResponse:
+    path = ytdlp.find_file(str(job_id))
+    if path is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found or expired")
+    safe_name = "".join(ch for ch in filename if ch.isalnum() or ch in ".-_ ").strip()
+    return FileResponse(path, media_type="application/octet-stream", filename=safe_name or f"video{path.suffix}")
 
 
-@router.get("/stats")
+@router.get("/stats", response_model=DownloadStatsResponse)
 async def download_stats(db: AsyncSession = Depends(get_db)):
-    """Download statistics endpoint"""
-    try:
-        return await get_download_stats(db)
-    except Exception:
-        return {
-            "totalDownloads": 0,
-            "tiktokDownloads": 0,
-            "youtubeDownloads": 0,
-            "instagramDownloads": 0,
-            "downloadsToday": 0,
-        }
+    return await get_download_stats(db)

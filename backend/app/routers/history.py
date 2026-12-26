@@ -6,9 +6,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models.schemas import HistoryItemResponse, HistoryListResponse
 from app.models.user import User
-from app.services.history_service import count_history_for_user, delete_history_item_for_user, list_history_for_user
+from app.services.history_service import (
+    count_history_for_user,
+    delete_history_item_for_user,
+    list_history_for_user,
+)
 from app.utils.dependencies import get_current_user
-
 
 router = APIRouter(prefix="/api/history", tags=["history"])
 

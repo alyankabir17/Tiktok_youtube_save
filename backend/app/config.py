@@ -1,96 +1,78 @@
 import json
 from pathlib import Path
-from typing import Any
+from typing import Annotated
 
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
-
-    APP_NAME: str = "VideoSave API"
-    APP_VERSION: str = "1.0.0"
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     DATABASE_URL: str = "postgresql+asyncpg://postgres:password@localhost:5432/videosave"
-    REDIS_URL: str = "redis://localhost:6379/0"
 
-    SECRET_KEY: str = "change-me-in-production"
+    # Signs the logins. No default: anyone who knows the key can sign in as anyone.
+    SECRET_KEY: str = Field(min_length=32)
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24
 
-    ALLOWED_ORIGINS: list[str] | str | Any = Field(default_factory=lambda: [
+    # Websites that may use this API. A JSON list, or separated by commas.
+    ALLOWED_ORIGINS: Annotated[list[str], NoDecode] = [
         "http://localhost:3000",
         "http://localhost:3001",
         "https://tik-insta-video-down.vercel.app",
-        "https://tik-insta-video-down.vercel.app/",
-    ])
+    ]
 
     TEMP_DIR: str = "/tmp/downloads"
-    MAX_DOWNLOAD_SIZE_MB: int = 500
+    MAX_DOWNLOAD_SIZE_MB: int = 500  # of a song added from a file
     CLEANUP_DELAY_SECONDS: int = 3600
     ANON_RATE_LIMIT_PER_HOUR: int = 30
     AUTH_RATE_LIMIT_PER_HOUR: int = 120
 
+    # Remix studio. Files stay on this machine; only the listed accounts can use it.
+    MEDIA_DIR: str = "media"
+    MEDIA_KEEP_HOURS: float = 24  # then songs and remixes are deleted from MEDIA_DIR; 0 keeps them
+    REMIX_OWNER_EMAILS: str = ""
+
     TIKTOK_COOKIE_FILE: str | None = None
+    TIKTOK_COOKIES: str | None = None
     YOUTUBE_COOKIE_FILE: str | None = None
     YOUTUBE_COOKIES: str | None = None
-    YOUTUBE_PO_TOKEN: str | None = None
-    YOUTUBE_PROXY: str | None = None
-    HTTP_PROXY: str | None = None
-    HTTPS_PROXY: str | None = None
     INSTAGRAM_COOKIE_FILE: str | None = None
     INSTAGRAM_COOKIES: str | None = None
     VIMEO_COOKIE_FILE: str | None = None
 
+    YOUTUBE_PO_TOKEN: str | None = None
+    POT_PROVIDER_URL: str | None = None
+    YOUTUBE_PROXY: str | None = None
+    HTTP_PROXY: str | None = None
+    HTTPS_PROXY: str | None = None
+
+    @field_validator("SECRET_KEY")
+    @classmethod
+    def _not_an_example(cls, value: str) -> str:
+        if value.startswith("replace-this"):
+            raise ValueError("SECRET_KEY is still the example value. Set your own in backend/.env")
+        return value
+
     @field_validator("ALLOWED_ORIGINS", mode="before")
     @classmethod
-    def _parse_allowed_origins(cls, value: Any) -> list[str]:
-        if isinstance(value, list):
-            res = []
-            for v in value:
-                s = str(v).strip()
-                if s:
-                    res.append(s)
-                    if s.endswith("/"):
-                        res.append(s.rstrip("/"))
-                    else:
-                        res.append(s + "/")
-            return list(dict.fromkeys(res))
+    def _parse_allowed_origins(cls, value: str | list[str]) -> list[str]:
         if isinstance(value, str):
-            stripped = value.strip()
-            if not stripped:
-                return ["http://localhost:3000", "https://tik-insta-video-down.vercel.app"]
-            if stripped.startswith("["):
-                try:
-                    parsed = json.loads(stripped)
-                    if isinstance(parsed, list):
-                        res = []
-                        for v in parsed:
-                            s = str(v).strip()
-                            if s:
-                                res.append(s)
-                                if s.endswith("/"):
-                                    res.append(s.rstrip("/"))
-                                else:
-                                    res.append(s + "/")
-                        return list(dict.fromkeys(res))
-                except Exception:
-                    pass
-            parts = [v.strip() for v in stripped.split(",") if v.strip()]
-            res = []
-            for s in parts:
-                res.append(s)
-                if s.endswith("/"):
-                    res.append(s.rstrip("/"))
-                else:
-                    res.append(s + "/")
-            return list(dict.fromkeys(res))
-        return ["http://localhost:3000", "https://tik-insta-video-down.vercel.app"]
+            value = json.loads(value) if value.strip().startswith("[") else value.split(",")
+        return [origin.strip().rstrip("/") for origin in value if origin.strip()]
 
     @property
     def temp_path(self) -> Path:
         return Path(self.TEMP_DIR)
+
+    @property
+    def media_path(self) -> Path:
+        return Path(self.MEDIA_DIR).resolve()
+
+    @property
+    def remix_owners(self) -> set[str]:
+        return {e.strip().lower() for e in self.REMIX_OWNER_EMAILS.split(",") if e.strip()}
 
 
 settings = Settings()

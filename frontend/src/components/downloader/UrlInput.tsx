@@ -1,133 +1,71 @@
-import { useState, useRef, type FormEvent } from "react";
-import { Clipboard, ArrowRight, Loader2, AlertCircle } from "lucide-react";
+import type { FormEvent, RefObject } from "react";
+import { AlertCircle, Clipboard } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useLocation } from "wouter";
-import { detectPlatform, type Platform } from "@/lib/utils/url-validator";
-import { motion } from "framer-motion";
+import { detectPlatform, PLATFORM_NAMES, type Platform } from "@/lib/utils/url-validator";
 
 interface Props {
+  ref: RefObject<HTMLInputElement | null>;
   platform: Platform;
-  onSubmit: (url: string) => void | Promise<void>;
+  url: string;
+  onChange: (url: string) => void;
+  onSubmit: () => void | Promise<void>;
   loading?: boolean;
   error?: string | null;
-  initialUrl?: string;
 }
 
-export function UrlInput({ platform, onSubmit, loading, error, initialUrl = "" }: Props) {
+export function UrlInput({ ref, platform, url, onChange, onSubmit, loading, error }: Props) {
   const [, navigate] = useLocation();
-  const [url, setUrl] = useState(initialUrl);
-  const [focused, setFocused] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+
+  const handleChange = (value: string) => {
+    onChange(value);
+    const detected = detectPlatform(value);
+    if (detected && detected !== platform) navigate(`/${detected}`, { state: { url: value } }); // each site has its own page
+  };
 
   const handlePaste = async () => {
     try {
-      const text = await navigator.clipboard.readText();
-      setUrl(text);
-      const detected = detectPlatform(text);
-      if (detected && detected !== platform) {
-        if (detected === "tiktok") navigate("/tiktok");
-        else if (detected === "youtube") navigate("/youtube");
-        else if (detected === "instagram") navigate("/instagram");
-        return;
-      }
-      inputRef.current?.focus();
+      handleChange(await navigator.clipboard.readText());
+      ref.current?.focus();
     } catch {
-      // ignore - clipboard may be blocked
-    }
-  };
-
-  const handleChange = (value: string) => {
-    setUrl(value);
-    const detected = detectPlatform(value);
-    if (detected && detected !== platform) {
-      if (detected === "tiktok") navigate("/tiktok");
-      else if (detected === "youtube") navigate("/youtube");
-      else if (detected === "instagram") navigate("/instagram");
+      // The browser may not allow reading the clipboard
     }
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    await onSubmit(url);
+    await onSubmit();
   };
 
   return (
-    <form onSubmit={handleSubmit} className="w-full">
-      <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, delay: 0.1 }}
-        className="relative group"
-      >
-        <div
-          className="absolute -inset-[2px] rounded-2xl opacity-60 blur-md transition-opacity duration-500 pointer-events-none"
-          style={{
-            background:
-              platform === "tiktok"
-                ? "conic-gradient(from var(--angle, 0deg), #ff0050, #8b5cf6, #06b6d4, #ff0050)"
-                : platform === "instagram"
-                ? "conic-gradient(from var(--angle, 0deg), #f09433, #e6683c, #dc2743, #cc2366, #bc1888, #f09433)"
-                : platform === "vimeo"
-                ? "conic-gradient(from var(--angle, 0deg), #1ab7ea, #0f5f7a, #06b6d4, #1ab7ea)"
-                : "conic-gradient(from var(--angle, 0deg), #ff0000, #f59e0b, #8b5cf6, #ff0000)",
-            opacity: focused ? 0.9 : 0.4,
-          }}
+    <form onSubmit={handleSubmit} className="w-full" noValidate>
+      <div className="field flex items-center gap-2 rounded-xl p-2 pb-3 transition-colors focus-within:border-primary focus-within:outline-2 focus-within:outline-primary">
+        <input
+          ref={ref}
+          type="url"
+          inputMode="url"
+          aria-label={`${PLATFORM_NAMES[platform]} link`}
+          aria-invalid={!!error}
+          aria-describedby={error ? "link-error" : undefined}
+          autoComplete="off"
+          value={url}
+          onChange={(e) => handleChange(e.target.value)}
+          placeholder={`Paste ${platform === "instagram" ? "an" : "a"} ${PLATFORM_NAMES[platform]} link`}
+          className="h-12 min-w-0 flex-1 bg-transparent px-3 text-base outline-none placeholder:text-muted-foreground"
         />
-        <div className="relative flex items-center gap-2 rounded-2xl bg-card border border-border/50 shadow-2xl shadow-black/40 p-2">
-          <input
-            ref={inputRef}
-            type="text"
-            value={url}
-            onChange={(e) => handleChange(e.target.value)}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            placeholder={
-              platform === "tiktok"
-                ? "Paste a TikTok link, e.g. https://www.tiktok.com/@user/video/..."
-                : platform === "instagram"
-                ? "Paste an Instagram link, e.g. https://www.instagram.com/reel/..."
-                : platform === "vimeo"
-                ? "Paste a Vimeo link, e.g. https://vimeo.com/123456789"
-                : "Paste a YouTube link, e.g. https://youtube.com/watch?v=..."
-            }
-            className="flex-1 bg-transparent border-0 outline-none px-4 py-3 text-sm md:text-base placeholder:text-muted-foreground/60"
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={handlePaste}
-            className="hidden sm:inline-flex shrink-0 text-muted-foreground hover:text-foreground"
-          >
-            <Clipboard className="h-4 w-4 mr-1.5" />
-            Paste
-          </Button>
-          <Button
-            type="submit"
-            disabled={loading || !url.trim()}
-            className="shrink-0 h-11 px-5 bg-gradient-to-r from-primary to-fuchsia-500 text-white shadow-lg shadow-primary/30 hover:opacity-90"
-          >
-            {loading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <>
-                <span className="hidden sm:inline mr-2">Get video</span>
-                <ArrowRight className="h-4 w-4" />
-              </>
-            )}
-          </Button>
-        </div>
-      </motion.div>
-
+        <Button type="button" variant="outline" size="lg" onClick={handlePaste} className="mr-1 hidden px-4 sm:inline-flex">
+          <Clipboard />
+          Paste
+        </Button>
+        <Button type="submit" size="lg" disabled={loading || !url.trim()} className="shrink-0">
+          {loading ? "Reading…" : "Get video"}
+        </Button>
+      </div>
       {error && (
-        <motion.div
-          initial={{ opacity: 0, y: -4 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mt-3 flex items-center gap-2 text-sm text-destructive px-2"
-        >
-          <AlertCircle className="h-4 w-4" />
+        <p id="link-error" role="alert" className="mt-3 flex items-start gap-2 text-sm text-destructive">
+          <AlertCircle aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
           {error}
-        </motion.div>
+        </p>
       )}
     </form>
   );

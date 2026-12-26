@@ -1,22 +1,19 @@
 import { Link } from "wouter";
+import { WaveStage } from "@/components/three/WaveStage";
 import { Button } from "@/components/ui/button";
+import { Seo } from "@/components/seo/Seo";
 
 export default function NotFound() {
   return (
-    <div className="min-h-[70vh] grid place-items-center px-4">
-      <div className="text-center max-w-md">
-        <p className="font-mono text-sm uppercase tracking-[0.3em] text-muted-foreground">Error 404</p>
-        <h1 className="mt-3 font-display text-7xl md:text-8xl font-bold tracking-tight bg-gradient-to-br from-primary to-fuchsia-500 bg-clip-text text-transparent">
-          Lost link.
-        </h1>
-        <p className="mt-4 text-muted-foreground">
-          This URL doesn't lead anywhere we recognize. Try the homepage instead.
-        </p>
-        <Link href="/" className="inline-block mt-6">
-          <Button className="bg-gradient-to-r from-primary to-fuchsia-500 text-white shadow-lg shadow-primary/30">
-            Back to VideoSave
-          </Button>
-        </Link>
+    <div className="mx-auto w-full max-w-6xl px-4 py-8 md:px-6 md:py-14">
+      <Seo title="Page not found — VideoSave" description="This page doesn't exist." />
+      <div data-wave-area className="panel overflow-hidden">
+        <WaveStage className="h-[200px] md:h-[260px]" />
+        <div className="p-5 pt-0 md:p-9 md:pt-0">
+          <h1 className="text-[30px] font-bold leading-tight md:text-[40px]">This page doesn't exist.</h1>
+          <p className="mt-2 text-muted-foreground">The link may be old or mistyped. Try the homepage instead.</p>
+          <Button asChild size="lg" className="mt-6"><Link href="/">Back to VideoSave</Link></Button>
+        </div>
       </div>
     </div>
   );

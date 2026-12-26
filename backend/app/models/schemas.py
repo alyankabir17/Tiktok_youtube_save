@@ -1,23 +1,36 @@
 import uuid
 from datetime import datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+)
+
+from app.utils.url_parser import detect_platform
+
+
+def _check_url(value: str) -> str:
+    link = value.strip()
+    if "://" not in link:
+        link = f"https://{link}"
+    if not detect_platform(link):
+        raise ValueError("Only TikTok, YouTube, Instagram and Vimeo links are supported.")
+    return link
+
+
+VideoUrl = Annotated[str, Field(max_length=2000), AfterValidator(_check_url)]
+Email = Annotated[
+    str, StringConstraints(strip_whitespace=True, to_lower=True, max_length=255, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+]
 
 
 class DownloadInfoRequest(BaseModel):
-    url: str
-
-    @field_validator("url")
-    @classmethod
-    def validate_url(cls, value: str) -> str:
-        v = value.strip()
-        # Auto-add https:// if missing
-        if not v.startswith("http"):
-            v = "https://" + v
-        v_lower = v.lower()
-        if not ("tiktok.com" in v_lower or "youtube.com" in v_lower or "youtu.be" in v_lower or "vimeo.com" in v_lower or "instagram.com" in v_lower or "instagr.am" in v_lower):
-            raise ValueError("Only TikTok, YouTube, Vimeo, and Instagram URLs are supported")
-        return v
+    url: VideoUrl
 
 
 class FormatOption(BaseModel):
@@ -34,22 +47,29 @@ class VideoInfoResponse(BaseModel):
     platform: str
     formats: list[FormatOption]
     uploader: str | None = None
-    view_count: int | None = None  # ✅ Remove the alias entirely
+    view_count: int | None = Field(default=None, alias="viewCount")
 
     model_config = ConfigDict(populate_by_name=True)
 
 
 class DownloadStartRequest(BaseModel):
-    url: str
-    format: str
-    quality: str
+    url: VideoUrl
+    format: Literal["mp4", "mp3"]
+    # As offered by /info: a size, an MP3 bitrate or another sound type
+    quality: str = Field(pattern=r"^(best|\d{3,4}p|128|192|320|m4a|wav|flac)$")
+    # Chosen by the page, so it can ask how this download is going
+    progress_id: uuid.UUID | None = Field(default=None, alias="progressId")
 
-    @field_validator("format")
-    @classmethod
-    def validate_format(cls, value: str) -> str:
-        if value not in {"mp4", "mp3"}:
-            raise ValueError("Format must be mp4 or mp3")
-        return value
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class DownloadProgressResponse(BaseModel):
+    stage: Literal["starting", "downloading", "joining", "converting"] = "starting"
+    percent: float | None = None  # empty while the size isn't known
+    downloaded_bytes: int = Field(default=0, serialization_alias="downloadedBytes")
+    total_bytes: int | None = Field(default=None, serialization_alias="totalBytes")
+    speed: int | None = None  # bytes per second
+    eta: int | None = None  # seconds
 
 
 class DownloadStartResponse(BaseModel):
@@ -64,20 +84,30 @@ class DownloadStartResponse(BaseModel):
 
 
 class UserRegisterRequest(BaseModel):
-    email: str
-    password: str
-    username: str | None = None
+    email: Email
+    password: str = Field(max_length=200)
+    username: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = None
+
+    @field_validator("password")
+    @classmethod
+    def _long_enough(cls, value: str) -> str:
+        if len(value) < 8:
+            raise ValueError("Password must be at least 8 characters")
+        return value
 
 
 class UserLoginRequest(BaseModel):
-    email: str
-    password: str
+    email: Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, max_length=255)]
+    password: str = Field(max_length=200)
 
 
 class UserResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     id: str
     email: str
     username: str | None = None
+    remix_enabled: bool = Field(default=False, alias="remixEnabled")
 
 
 class TokenResponse(BaseModel):

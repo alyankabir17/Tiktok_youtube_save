@@ -1,4 +1,4 @@
-import { Seo } from "@/components/seo/Seo";
+import { JsonLd, Seo } from "@/components/seo/Seo";
 import { Downloader } from "@/components/downloader/Downloader";
 
 export default function InstagramPage() {
@@ -7,9 +7,9 @@ export default function InstagramPage() {
       <Seo
         title="Instagram Video & Reels Downloader — Free HD MP4 — VideoSave"
         description="Download Instagram Reels, videos, and posts in high quality MP4 or extract audio as MP3. Fast, free, no sign-up required."
-        canonical={typeof window !== "undefined" ? window.location.href : undefined}
-        jsonLd={{
-          "@context": "https://schema.org",
+      />
+      <JsonLd
+        data={{
           "@type": "SoftwareApplication",
           name: "VideoSave — Instagram Downloader",
           applicationCategory: "MultimediaApplication",
@@ -19,16 +19,7 @@ export default function InstagramPage() {
       />
       <Downloader
         platform="instagram"
-        eyebrow="Instagram downloader"
-        title={
-          <>
-            Instagram to{" "}
-            <span className="bg-gradient-to-r from-[#f09433] via-[#dc2743] to-[#bc1888] bg-clip-text text-transparent">
-              MP4 Video
-            </span>
-            , instantly.
-          </>
-        }
+        title="Instagram to MP4 video, instantly."
         subtitle="Save Instagram Reels, posts, and videos in high quality MP4 format or extract audio as MP3. Fast, secure, and free."
       />
     </>

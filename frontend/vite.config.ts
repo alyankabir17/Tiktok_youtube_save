@@ -3,29 +3,22 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 
+const root = __dirname;
+
 export default defineConfig({
-  plugins: [
-    react(),
-    tailwindcss(),
-  ],
+  root,
+  plugins: [react(), tailwindcss()],
   resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "src"),
-    },
+    alias: { "@": path.resolve(root, "src") },
     dedupe: ["react", "react-dom"],
   },
-  root: path.resolve(__dirname),
-  build: {
-    outDir: path.resolve(__dirname, "dist"),
-    emptyOutDir: true,
-  },
+  // Only this computer can open the dev server
   server: {
+    host: "localhost",
     port: 3001,
     strictPort: true,
-    host: "0.0.0.0",
+    // Without this, Vite serves the whole project folder, including cookies.txt
+    fs: { allow: [root, path.resolve(root, "../node_modules")] },
   },
-  preview: {
-    port: 3001,
-    host: "0.0.0.0",
-  },
+  preview: { host: "localhost", port: 3001 },
 });

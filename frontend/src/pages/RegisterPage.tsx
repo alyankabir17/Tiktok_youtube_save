@@ -11,7 +11,9 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Seo } from "@/components/seo/Seo";
 import { toast } from "sonner";
-import { AlertCircle, Loader2 } from "lucide-react";
+import { AlertCircle } from "lucide-react";
+import { errorText } from "@/lib/remix/api";
+import { nextPage } from "@/lib/utils/next-page";
 import { AuthShell } from "@/components/layout/AuthShell";
 
 export default function RegisterPage() {
@@ -31,23 +33,18 @@ export default function RegisterPage() {
       setErr("Please accept the terms to continue.");
       return;
     }
-    if (password.length < 6) {
-      setErr("Password must be at least 6 characters.");
+    if (password.length < 8) {
+      setErr("Password must be at least 8 characters.");
       return;
     }
     try {
-      await register.mutateAsync({
-        data: { email, password, username: username || undefined },
-      });
+      await register.mutateAsync({ email, password, username: username || undefined });
       await queryClient.invalidateQueries({ queryKey: getGetCurrentUserQueryKey() });
       await queryClient.refetchQueries({ queryKey: getGetCurrentUserQueryKey() });
       toast.success("Account created. Welcome to VideoSave.");
-      navigate("/history");
+      navigate(nextPage());
     } catch (e) {
-      const msg =
-        (e as { response?: { data?: { message?: string } } })?.response?.data?.message ??
-        "Could not create account.";
-      setErr(msg);
+      setErr(errorText(e));
     }
   };
 
@@ -60,37 +57,38 @@ export default function RegisterPage() {
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <Label htmlFor="email">Email</Label>
-          <Input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1" placeholder="you@example.com" />
+          <Input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1 h-11" placeholder="you@example.com" />
         </div>
         <div>
           <Label htmlFor="username">Username <span className="text-muted-foreground font-normal">(optional)</span></Label>
-          <Input id="username" type="text" value={username} onChange={(e) => setUsername(e.target.value)} className="mt-1" placeholder="username" />
+          <Input id="username" type="text" value={username} onChange={(e) => setUsername(e.target.value)} className="mt-1 h-11" placeholder="username" />
         </div>
         <div>
           <Label htmlFor="password">Password</Label>
-          <Input id="password" type="password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1" placeholder="At least 6 characters" />
+          <Input id="password" type="password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1 h-11" placeholder="At least 8 characters" />
         </div>
         <label className="flex items-start gap-2 text-sm text-muted-foreground cursor-pointer">
           <Checkbox checked={accept} onCheckedChange={(v) => setAccept(v === true)} className="mt-0.5" />
           <span>I agree to use VideoSave responsibly and only download content I have permission to use.</span>
         </label>
         {err && (
-          <div className="flex items-center gap-2 text-sm text-destructive">
-            <AlertCircle className="h-4 w-4" />
+          <div role="alert" className="flex items-center gap-2 text-sm text-destructive">
+            <AlertCircle aria-hidden className="h-4 w-4 shrink-0" />
             {err}
           </div>
         )}
         <Button
           type="submit"
           disabled={register.isPending}
-          className="w-full h-11 bg-gradient-to-r from-primary to-fuchsia-500 text-white shadow-lg shadow-primary/30"
+          size="lg"
+          className="w-full"
         >
-          {register.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Create account"}
+          {register.isPending ? "Creating account…" : "Create account"}
         </Button>
       </form>
-      <p className="mt-6 text-sm text-center text-muted-foreground">
+      <p className="mt-6 text-sm text-muted-foreground">
         Already have an account?{" "}
-        <Link href="/auth/login" className="text-primary font-medium hover:underline">
+        <Link href={`/auth/login${window.location.search}`} className="text-primary font-medium hover:underline">
           Sign in
         </Link>
       </p>

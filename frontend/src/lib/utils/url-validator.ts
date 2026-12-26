@@ -1,31 +1,29 @@
 export type Platform = "tiktok" | "youtube" | "vimeo" | "instagram";
 
-export function isTiktokUrl(url: string): boolean {
-  return url.trim().toLowerCase().includes('tiktok.com');
-}
+export const PLATFORM_NAMES: Record<Platform, string> = {
+  tiktok: "TikTok",
+  youtube: "YouTube",
+  instagram: "Instagram",
+  vimeo: "Vimeo",
+};
 
-export function isYoutubeUrl(url: string): boolean {
-  const u = url.trim().toLowerCase();
-  return u.includes('youtube.com') || u.includes('youtu.be');
-}
+const SITES: [string, Platform][] = [
+  ["tiktok.com", "tiktok"],
+  ["youtube.com", "youtube"],
+  ["youtu.be", "youtube"],
+  ["instagram.com", "instagram"],
+  ["instagr.am", "instagram"],
+  ["vimeo.com", "vimeo"],
+];
 
-export function isVimeoUrl(url: string): boolean {
-  return url.trim().toLowerCase().includes('vimeo.com');
-}
-
-export function isInstagramUrl(url: string): boolean {
-  const u = url.trim().toLowerCase();
-  return u.includes('instagram.com') || u.includes('instagr.am');
-}
-
-export function detectPlatform(url: string): Platform | null {
-  if (isTiktokUrl(url)) return "tiktok";
-  if (isYoutubeUrl(url)) return "youtube";
-  if (isVimeoUrl(url)) return "vimeo";
-  if (isInstagramUrl(url)) return "instagram";
-  return null;
-}
-
-export function isValidUrl(url: string): boolean {
-  return isTiktokUrl(url) || isYoutubeUrl(url) || isVimeoUrl(url) || isInstagramUrl(url);
+/** The site a link belongs to. The backend checks the link again before it opens anything. */
+export function detectPlatform(link: string): Platform | null {
+  const text = link.trim();
+  let host: string;
+  try {
+    host = new URL(text.includes("://") ? text : `https://${text}`).hostname;
+  } catch {
+    return null;
+  }
+  return SITES.find(([site]) => host === site || host.endsWith(`.${site}`))?.[1] ?? null;
 }

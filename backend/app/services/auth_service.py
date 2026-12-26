@@ -1,46 +1,45 @@
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
-from jose import JWTError, jwt
-from passlib.context import CryptContext
+import bcrypt
+import jwt
+from fastapi import Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models.user import User
 
+MAX_BYTES = 72  # bcrypt reads no more than this
 
-import bcrypt
 
 def hash_password(password: str) -> str:
-    pwd_bytes = password.encode("utf-8")[:72]
-    return bcrypt.hashpw(pwd_bytes, bcrypt.gensalt()).decode("utf-8")
+    return bcrypt.hashpw(password.encode()[:MAX_BYTES], bcrypt.gensalt()).decode()
 
 
-def verify_password(plain_password: str, hashed_password: str | None) -> bool:
-    if not hashed_password:
+def verify_password(password: str, hashed: str | None) -> bool:
+    if not hashed:
         return False
     try:
-        pwd_bytes = plain_password.encode("utf-8")[:72]
-        return bcrypt.checkpw(pwd_bytes, hashed_password.encode("utf-8"))
-    except Exception:
+        return bcrypt.checkpw(password.encode()[:MAX_BYTES], hashed.encode())
+    except ValueError:  # not a bcrypt hash
         return False
 
 
-def create_access_token(data: dict[str, Any]) -> str:
-    to_encode = data.copy()
-    expires_at = datetime.now(UTC) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    to_encode["exp"] = expires_at
-    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+def create_access_token(user: User) -> str:
+    expires = datetime.now(UTC) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    return jwt.encode({"sub": str(user.id), "exp": expires}, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
-def decode_token(token: str) -> dict[str, Any] | None:
+def signed_in_id(request: Request) -> str | None:
+    """The user id in the request's login token, or None without a valid one."""
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer":
+        return None
     try:
-        return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-    except JWTError:
+        return jwt.decode(token.strip(), settings.SECRET_KEY, algorithms=[settings.ALGORITHM]).get("sub")
+    except jwt.InvalidTokenError:
         return None
 
 
 async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
-    result = await db.execute(select(User).where(User.email == email))
-    return result.scalar_one_or_none()
+    return await db.scalar(select(User).where(User.email == email))

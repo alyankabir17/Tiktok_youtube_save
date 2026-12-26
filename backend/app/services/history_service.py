@@ -77,24 +77,20 @@ async def delete_history_item_for_user(db: AsyncSession, *, user_id: uuid.UUID, 
 
 
 async def get_download_stats(db: AsyncSession) -> dict[str, int]:
-    today_start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
 
-    total_query = select(func.count(DownloadHistory.id))
-    tiktok_query = select(func.count(DownloadHistory.id)).where(DownloadHistory.platform == "tiktok")
-    youtube_query = select(func.count(DownloadHistory.id)).where(DownloadHistory.platform == "youtube")
-    instagram_query = select(func.count(DownloadHistory.id)).where(DownloadHistory.platform == "instagram")
-    today_query = select(func.count(DownloadHistory.id)).where(DownloadHistory.downloaded_at >= today_start)
+    def of(platform: str):
+        return func.count().filter(DownloadHistory.platform == platform)
 
-    total = int((await db.execute(total_query)).scalar() or 0)
-    tiktok = int((await db.execute(tiktok_query)).scalar() or 0)
-    youtube = int((await db.execute(youtube_query)).scalar() or 0)
-    instagram = int((await db.execute(instagram_query)).scalar() or 0)
-    today = int((await db.execute(today_query)).scalar() or 0)
-
-    return {
-        "totalDownloads": total,
-        "tiktokDownloads": tiktok,
-        "youtubeDownloads": youtube,
-        "instagramDownloads": instagram,
-        "downloadsToday": today,
-    }
+    row = (
+        await db.execute(
+            select(
+                func.count().label("total_downloads"),
+                of("tiktok").label("tiktok_downloads"),
+                of("youtube").label("youtube_downloads"),
+                of("instagram").label("instagram_downloads"),
+                func.count().filter(DownloadHistory.downloaded_at >= today).label("downloads_today"),
+            ).select_from(DownloadHistory)
+        )
+    ).one()
+    return dict(row._mapping)

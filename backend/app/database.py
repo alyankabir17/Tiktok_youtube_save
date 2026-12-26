@@ -1,17 +1,18 @@
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
+import logging
+import re
+
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.pool import NullPool
+
 from app.config import settings
 
-raw_url = str(settings.DATABASE_URL or "").strip()
-if raw_url.startswith("postgres://"):
-    database_url = raw_url.replace("postgres://", "postgresql+asyncpg://", 1)
-elif raw_url.startswith("postgresql://") and not raw_url.startswith("postgresql+asyncpg://"):
-    database_url = raw_url.replace("postgresql://", "postgresql+asyncpg://", 1)
-else:
-    database_url = raw_url
+# Hosting services give postgres:// or postgresql:// links
+database_url = re.sub(r"^postgres(ql)?://", "postgresql+asyncpg://", settings.DATABASE_URL.strip())
 
-connect_args = {}
+# asyncpg waits 60 seconds by default, which looks like the app has frozen
+connect_args: dict = {"timeout": 8}
 if "localhost" not in database_url and "127.0.0.1" not in database_url:
     connect_args["ssl"] = "allow"
 
@@ -24,20 +25,38 @@ engine = create_async_engine(
 
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
+
+class DatabaseUnavailable(Exception):
+    """No connection to the database. The message is shown to the person using the app."""
+
+
+@event.listens_for(engine.sync_engine, "do_connect")
+def _connect(dialect, _record, args, kwargs):
+    try:
+        return dialect.connect(*args, **kwargs)
+    except OSError as exc:  # includes timeouts and unknown hosts
+        raise DatabaseUnavailable(
+            "The database can't be reached. Your network may be blocking it. Turn on your VPN and try again."
+        ) from exc
+    except Exception as exc:
+        logging.getLogger(__name__).warning("The database refused the connection: %s", type(exc).__name__)
+        raise DatabaseUnavailable(
+            "The database refused the connection. Check DATABASE_URL in backend/.env."
+        ) from exc
+
+
 class Base(DeclarativeBase):
     pass
+
 
 async def init_db():
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
     except Exception as e:
-        import logging
         logging.getLogger(__name__).warning(f"Auto database table initialization skipped/failed: {e}")
+
 
 async def get_db():
     async with AsyncSessionLocal() as session:
-        try:
-            yield session
-        finally:
-            await session.close()
+        yield session

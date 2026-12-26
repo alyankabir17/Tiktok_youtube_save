@@ -1,255 +1,121 @@
-# 🎬 VideoSave - TikTok & YouTube Downloader
+# VideoSave
 
-A full-stack web application for downloading TikTok and YouTube videos without watermarks.
+Save videos and audio from TikTok, YouTube, Instagram and Vimeo, and mix songs together in the Remix studio.
 
-## ✨ Features
+- Paste a link, choose video (MP4) or audio (MP3) and a quality, and follow the progress of the download
+- Optional account with a download history
+- **Remix**: bring in songs from YouTube or from files on your computer, cut and order them on a timeline, and
+  export one mix. Only the accounts you list can use it
+- Media is never stored in the database. Downloads are deleted after 1 hour, songs and remixes after 24 hours
 
-- 📥 Download TikTok videos without watermark
-- 🎵 Download YouTube videos in multiple qualities (360p - 4K)
-- 🎧 Convert videos to MP3 audio
-- 👤 User authentication and download history
-- 🚀 Fast async downloads with progress tracking
-- 🎨 Modern dark-mode UI with Tailwind CSS
-- 📱 Mobile-responsive design
+Videos with copy protection (DRM) can't be downloaded.
 
-## 🏗️ Tech Stack
+## What it's built with
 
-### Frontend
-- React 19 + Vite 7
-- TypeScript
-- Tailwind CSS 4 + shadcn/ui
-- TanStack Query (React Query)
-- Wouter (routing)
-- Framer Motion (animations)
+| Part | Tools |
+|---|---|
+| Frontend | React 19, Vite 7, TypeScript, Tailwind CSS 4, TanStack Query, three.js |
+| Backend | Python, FastAPI, SQLAlchemy, Alembic, yt-dlp, FFmpeg |
+| Database | PostgreSQL |
 
-### Backend
-- FastAPI (Python)
-- PostgreSQL + SQLAlchemy
-- Redis (rate limiting)
-- yt-dlp (video downloading)
-- JWT authentication
-- Alembic (migrations)
+## Set up
 
-## 🚀 Quick Start
-
-### Prerequisites
-
-Install required software:
-```bash
-# Ubuntu/Debian
-sudo apt update
-sudo apt install -y python3 python3-pip python3-venv nodejs npm postgresql redis-server ffmpeg
-
-# Install pnpm
-npm install -g pnpm
-```
-
-### Option 1: Automated Setup (Recommended)
+You need Python 3.11 or newer, Node.js 22 or newer, FFmpeg and a PostgreSQL database.
 
 ```bash
-# Clone the repository
-git clone <your-repo-url>
-cd videosave
+# Backend
+cd backend
+python3 -m venv venv
+venv/bin/pip install -r requirements.txt
+cp .env.example .env        # then set SECRET_KEY and DATABASE_URL
+venv/bin/alembic upgrade head
+cd ..
 
-# Run the automated setup and launch script
-./RUN_PROJECT.sh
+# Frontend
+npm install
+cp frontend/.env.local.example frontend/.env.local
 ```
 
-This script will:
-- ✅ Check and start Redis
-- ✅ Create PostgreSQL database
-- ✅ Set up Python virtual environment
-- ✅ Install all dependencies
-- ✅ Run database migrations
-- ✅ Start both backend and frontend
+Make your own `SECRET_KEY`; the backend won't start with the example one:
 
-### Option 2: Manual Setup
-
-#### 1. Database Setup
 ```bash
-# Create PostgreSQL database
-sudo -u postgres psql
-CREATE DATABASE videosave;
-CREATE USER videosave_user WITH PASSWORD 'password';
-GRANT ALL PRIVILEGES ON DATABASE videosave TO videosave_user;
-\q
+python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-#### 2. Backend Setup
+## Run
+
+From the project folder, in two terminals:
+
+```bash
+npm run dev:backend     # http://localhost:8000, API docs at /docs
+npm run dev:frontend    # http://localhost:3001
+```
+
+Or run both in one terminal with `./RUN_PROJECT.sh`.
+
+## Settings
+
+Every backend setting is explained in [backend/.env.example](backend/.env.example). The ones you'll need most:
+
+| Setting | What it does |
+|---|---|
+| `DATABASE_URL` | The PostgreSQL connection |
+| `ALLOWED_ORIGINS` | The websites that may use the API |
+| `REMIX_OWNER_EMAILS` | The accounts that may use Remix. Create the account first, then list its email |
+| `YOUTUBE_COOKIE_FILE` | A `cookies.txt` for when YouTube asks to sign in |
+
+## Check your changes
+
+```bash
+npm run typecheck
+npm run build
+cd backend && venv/bin/pip install -r requirements-dev.txt && venv/bin/python -m pytest
+```
+
+The Remix tests need FFmpeg and a throwaway local PostgreSQL database, given in `TEST_DATABASE_URL`. Its name must
+start with `remix_test`, because the tests empty it.
+
+## Folders
+
+```
+backend/
+  app/routers/      API addresses: auth, download, history, remix, health
+  app/services/     the sites, songs and remix rendering
+  app/tasks/        background work: remixes and deleting old files
+  app/models/       database tables, and what the API accepts and returns
+  alembic/          database changes
+  tests/
+frontend/
+  src/pages/        one file per screen
+  src/components/
+  src/lib/
+  packages/api-client-react/   calls to the backend
+DESIGN.md           the design rules
+```
+
+## Put it online
+
+`backend/docker-compose.yml` runs the API, PostgreSQL and HTTPS (Caddy). Fill in `backend/.env`, then:
+
 ```bash
 cd backend
-
-# Create virtual environment
-python3 -m venv venv
-source venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Run migrations
-alembic upgrade head
-
-# Start backend
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+docker compose up -d --build
+docker compose exec api alembic upgrade head
 ```
 
-#### 3. Frontend Setup
-```bash
-cd frontend
+The frontend is a static site: `npm run build` writes it to `frontend/dist`. Set `VITE_API_URL` to the address of
+the API when building, and add the address of the site to `ALLOWED_ORIGINS`.
 
-# Install dependencies
-pnpm install
+## Keep it safe
 
-# Start frontend
-pnpm dev
-```
+- `cookies.txt` and `.env` work like passwords. Git ignores them; don't send them to anyone
+- The dev servers only answer on your own computer. Don't start them with `--host 0.0.0.0` on a shared network
+- Update `yt-dlp` often: sites change, and it carries security fixes
 
-## 🌐 Access the Application
-
-- **Frontend**: http://localhost:3000
-- **Backend API**: http://localhost:8000
-- **API Documentation**: http://localhost:8000/docs
-
-## 📁 Project Structure
-
-```
-.
-├── backend/                 # FastAPI backend
-│   ├── app/
-│   │   ├── routers/        # API endpoints
-│   │   ├── services/       # Business logic (TikTok, YouTube)
-│   │   ├── models/         # Database models
-│   │   ├── middleware/     # Rate limiting, CORS
-│   │   └── utils/          # Helper functions
-│   ├── alembic/            # Database migrations
-│   ├── .env                # Backend configuration
-│   └── requirements.txt
-│
-├── frontend/               # React + Vite frontend
-│   ├── src/
-│   │   ├── components/     # UI components
-│   │   ├── pages/          # Page components
-│   │   └── lib/            # Hooks, utils
-│   ├── .env.local          # Frontend configuration
-│   └── package.json
-│
-└── lib/                    # Shared libraries
-    └── api-client-react/   # Generated API client
-```
-
-## 🔧 Configuration
-
-### Backend (.env)
-```env
-DATABASE_URL=postgresql+asyncpg://videosave_user:password@localhost:5432/videosave
-REDIS_URL=redis://localhost:6379/0
-SECRET_KEY=your-super-secret-key-change-this
-ALLOWED_ORIGINS=["http://localhost:3000"]
-```
-
-### Frontend (.env.local)
-```env
-VITE_API_URL=http://localhost:8000
-PORT=3000
-BASE_PATH=/
-```
-
-## 🧪 Testing
-
-### Test Backend Health
-```bash
-curl http://localhost:8000/api/health
-```
-
-### Test Video Info Endpoint
-```bash
-curl -X POST http://localhost:8000/api/download/info \
-  -H "Content-Type: application/json" \
-  -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}'
-```
-
-## 📝 API Endpoints
-
-### Download
-- `POST /api/download/info` - Get video metadata
-- `POST /api/download/start` - Start download
-- `GET /api/download/file/{job_id}` - Serve downloaded file
-- `GET /api/download/stats` - Get download statistics
-
-### Authentication
-- `POST /api/auth/register` - Register new user
-- `POST /api/auth/login` - Login
-- `POST /api/auth/logout` - Logout
-- `GET /api/auth/me` - Get current user
-
-### History
-- `GET /api/history` - Get download history
-- `DELETE /api/history/{id}` - Delete history item
-
-## 🐛 Troubleshooting
-
-### Redis Connection Error
-```bash
-# Start Redis
-sudo systemctl start redis
-# Or manually
-redis-server --daemonize yes
-```
-
-### PostgreSQL Connection Error
-```bash
-# Start PostgreSQL
-sudo systemctl start postgresql
-```
-
-### FFmpeg Not Found
-```bash
-# Install FFmpeg
-sudo apt install ffmpeg
-```
-
-### Port Already in Use
-```bash
-# Change ports in .env files
-# Backend: Change uvicorn port
-# Frontend: Change PORT in .env.local
-```
-
-## 📚 Documentation
-
-- [Complete Setup Guide](START_PROJECT.md)
-- [Project Structure](PROJECT_STRUCTURE.md)
-- [Migration Complete](MIGRATION_COMPLETE.md)
-
-## 🔐 Security Notes
-
-**Before deploying to production:**
-
-1. Generate a strong SECRET_KEY:
-   ```bash
-   python3 -c "import secrets; print(secrets.token_urlsafe(32))"
-   ```
-
-2. Update DATABASE_URL with a strong password
-
-3. Set proper ALLOWED_ORIGINS in backend/.env
-
-4. Enable HTTPS for both frontend and backend
-
-5. Review rate limiting settings
-
-## 📄 License
+## License
 
 MIT License - feel free to use this project for learning or commercial purposes.
 
-## 🤝 Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
-
-## ⚠️ Legal Disclaimer
+## Legal
 
 This tool is for educational purposes only. Users are responsible for complying with the terms of service of TikTok, YouTube, and other platforms. Downloading copyrighted content without permission may be illegal in your jurisdiction.
-
----
-
-**Made with ❤️ using FastAPI, React, and yt-dlp**

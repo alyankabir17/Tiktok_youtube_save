@@ -1,52 +1,28 @@
-import os
-from logging.config import fileConfig
-from sqlalchemy import engine_from_config, pool
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncEngine
-from sqlalchemy.pool import NullPool
-from alembic import context
-from app.database import Base
-from app.config import settings
-
-config = context.config
-fileConfig(config.config_file_name)
-
-target_metadata = Base.metadata
-
-def run_migrations_offline() -> None:
-    url = settings.DATABASE_URL
-    context.configure(
-        url=url,
-        target_metadata=target_metadata,
-        literal_binds=True,
-        dialect_opts={"paramstyle": "named"},
-    )
-
-    with context.begin_transaction():
-        context.run_migrations()
-
-
-async def run_migrations_online() -> None:
-    connectable = create_async_engine(
-        settings.DATABASE_URL,
-        echo=False,
-        connect_args={
-            "ssl": "allow",
-        },
-        poolclass=NullPool,
-    )
-
-    async with connectable.connect() as connection:
-        await connection.run_sync(do_run_migrations)
-
-    await connectable.dispose()
-
-
-def do_run_migrations(connection):
-    context.configure(connection=connection, target_metadata=target_metadata)
-
-    with context.begin_transaction():
-        context.run_migrations()
-
-
 import asyncio
-asyncio.run(run_migrations_online())
+from logging.config import fileConfig
+
+import app.models  # noqa: F401  registers every table
+from alembic import context
+from app.database import Base, database_url, engine
+
+fileConfig(context.config.config_file_name)
+
+
+def run_migrations(connection=None) -> None:
+    if connection is None:  # "alembic upgrade --sql" only prints the statements
+        context.configure(url=database_url, target_metadata=Base.metadata, literal_binds=True)
+    else:
+        context.configure(connection=connection, target_metadata=Base.metadata)
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+async def run_on_database() -> None:
+    async with engine.connect() as connection:
+        await connection.run_sync(run_migrations)
+
+
+if context.is_offline_mode():
+    run_migrations()
+else:
+    asyncio.run(run_on_database())

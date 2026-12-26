@@ -1,25 +1,29 @@
-FROM python:3.11.9-slim
+# Deno solves YouTube's JavaScript challenges for yt-dlp (enabled by default)
+FROM denoland/deno:bin AS deno
 
-# Install FFmpeg and Node.js (required by yt-dlp for signature & JS challenge solving)
+FROM python:3.11-slim-bookworm
+
 RUN apt-get update \
-	&& apt-get upgrade -y \
-	&& apt-get install -y --no-install-recommends ffmpeg ca-certificates nodejs curl \
+	&& apt-get install -y --no-install-recommends ffmpeg ca-certificates curl \
 	&& rm -rf /var/lib/apt/lists/*
+
+COPY --from=deno /deno /usr/local/bin/deno
 
 WORKDIR /app
 
-# Suppress pip warnings
-ENV PIP_NO_WARN_SCRIPT_LOCATION=1
+ENV PIP_NO_WARN_SCRIPT_LOCATION=1 PYTHONUNBUFFERED=1
 
-# Copy and install requirements
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt --disable-pip-version-check
 
-# Copy app
-COPY . .
+RUN useradd --create-home app && mkdir -p /tmp/downloads && chown app:app /tmp/downloads
 
-# Create temp directory
-RUN mkdir -p /tmp/downloads
+# Owned by the app user, so it works whatever permissions the source files have
+COPY --chown=app:app . .
+USER app
 
-# Start app WITHOUT running migrations
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "10000"]
+EXPOSE 8000
+
+# One worker: download progress and rate limits are kept in memory.
+# The API is only reachable through Caddy, so its forwarded headers are trusted.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]

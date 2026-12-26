@@ -1,44 +1,42 @@
 import { Link, useLocation } from "wouter";
 import { motion } from "framer-motion";
+import { SLIDE } from "@/components/common/Segmented";
+import { cn } from "@/lib/utils";
 
-interface TabItem {
-  href: string;
-  match: string[];
-  label: string;
-  color: string;
-}
-
-const tabs: TabItem[] = [
-  { href: "/tiktok", match: ["/", "/tiktok"], label: "TikTok", color: "#ff0050" },
-  { href: "/youtube", match: ["/youtube"], label: "YouTube", color: "#ff0000" },
-  { href: "/instagram", match: ["/instagram"], label: "Instagram", color: "#E1306C" },
+const TABS = [
+  { href: "/tiktok", match: ["/", "/tiktok"], label: "TikTok" },
+  { href: "/youtube", match: ["/youtube"], label: "YouTube" },
+  { href: "/instagram", match: ["/instagram"], label: "Instagram" },
+  { href: "/vimeo", match: ["/vimeo"], label: "Vimeo" },
 ];
 
 export function PlatformTabs() {
   const [location] = useLocation();
-
   return (
-    <div className="inline-flex items-center gap-1 p-1 rounded-full border border-border/40 bg-card/60 backdrop-blur-md">
-      {tabs.map((tab) => {
+    <nav aria-label="Choose a site" className="well inline-flex rounded-xl p-1">
+      {TABS.map((tab) => {
         const active = tab.match.includes(location);
         return (
-          <Link key={tab.href} href={tab.href}>
-            <span className="relative inline-flex items-center px-5 py-2 text-sm font-medium cursor-pointer">
-              {active && (
-                <motion.div
-                  layoutId="platform-tab-bg"
-                  className="absolute inset-0 rounded-full"
-                  style={{ background: tab.color }}
-                  transition={{ type: "spring", stiffness: 380, damping: 30 }}
-                />
-              )}
-              <span className={`relative z-10 ${active ? "text-white" : "text-muted-foreground"}`}>
-                {tab.label}
-              </span>
-            </span>
+          <Link
+            key={tab.href}
+            href={tab.href}
+            aria-current={active ? "page" : undefined}
+            className={cn(
+              "relative rounded-md px-2 py-2 text-sm min-[400px]:px-2.5 sm:px-4 font-semibold transition-colors pointer-coarse:py-3",
+              active ? "text-primary-strong" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {active && (
+              <motion.span
+                layoutId="platform-tab"
+                className="cap absolute inset-0 rounded-md"
+                transition={SLIDE}
+              />
+            )}
+            <span className="relative">{tab.label}</span>
           </Link>
         );
       })}
-    </div>
+    </nav>
   );
 }

@@ -1,85 +1,72 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+import asyncio
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_db
-from app.models.schemas import MeResponse, TokenResponse, UserLoginRequest, UserRegisterRequest, UserResponse
+from app.middleware.rate_limiter import check_rate_limit
+from app.models.schemas import (
+    MeResponse,
+    TokenResponse,
+    UserLoginRequest,
+    UserRegisterRequest,
+    UserResponse,
+)
 from app.models.user import User
-from app.services.auth_service import create_access_token, get_user_by_email, hash_password, verify_password
+from app.services.auth_service import (
+    create_access_token,
+    get_user_by_email,
+    hash_password,
+    verify_password,
+)
 from app.utils.dependencies import get_optional_current_user
-
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 def _to_user_response(user: User) -> UserResponse:
-    return UserResponse(id=str(user.id), email=user.email, username=user.username)
+    return UserResponse(
+        id=str(user.id),
+        email=user.email,
+        username=user.username,
+        remix_enabled=user.email.lower() in settings.remix_owners,
+    )
 
 
-@router.post("/register", response_model=TokenResponse)
-async def register(
-    request: UserRegisterRequest,
-    response: Response,
-    db: AsyncSession = Depends(get_db),
-) -> TokenResponse:
-    existing = await get_user_by_email(db, request.email.strip().lower())
-    if existing:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
+def _signed_in(user: User) -> TokenResponse:
+    return TokenResponse(access_token=create_access_token(user), user=_to_user_response(user))
 
-    if len(request.password) < 6:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password must be at least 6 characters")
 
+@router.post("/register", response_model=TokenResponse, dependencies=[Depends(check_rate_limit)])
+async def register(request: UserRegisterRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
+    taken = HTTPException(status.HTTP_400_BAD_REQUEST, "Email already registered")
+    if await get_user_by_email(db, request.email):
+        raise taken
     user = User(
-        email=request.email.strip().lower(),
-        username=(request.username or request.email.split("@")[0]).strip(),
-        password_hash=hash_password(request.password),
+        email=request.email,
+        username=request.username or request.email.split("@")[0][:100],
+        password_hash=await asyncio.to_thread(hash_password, request.password),
         provider="credentials",
     )
     db.add(user)
-    await db.commit()
-    await db.refresh(user)
-
-    token = create_access_token({"sub": str(user.id), "email": user.email})
-    response.set_cookie(
-        key="access_token",
-        value=token,
-        httponly=True,
-        secure=True,
-        samesite="none",
-        max_age=60 * 60 * 24,
-    )
-    return TokenResponse(access_token=token, user=_to_user_response(user))
+    try:
+        await db.commit()
+    except IntegrityError as exc:  # registered twice at the same moment
+        raise taken from exc
+    return _signed_in(user)
 
 
-@router.post("/login", response_model=TokenResponse)
-async def login(
-    request: UserLoginRequest,
-    response: Response,
-    db: AsyncSession = Depends(get_db),
-) -> TokenResponse:
-    user = await get_user_by_email(db, request.email.strip().lower())
-    if not user or not verify_password(request.password, user.password_hash):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
-
-    token = create_access_token({"sub": str(user.id), "email": user.email})
-    response.set_cookie(
-        key="access_token",
-        value=token,
-        httponly=True,
-        secure=True,
-        samesite="none",
-        max_age=60 * 60 * 24,
-    )
-    return TokenResponse(access_token=token, user=_to_user_response(user))
+@router.post("/login", response_model=TokenResponse, dependencies=[Depends(check_rate_limit)])
+async def login(request: UserLoginRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
+    user = await get_user_by_email(db, request.email)
+    # Checking a password is slow on purpose, so it runs beside the other requests
+    if not user or not await asyncio.to_thread(verify_password, request.password, user.password_hash):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
+    return _signed_in(user)
 
 
 @router.get("/me", response_model=MeResponse)
-async def get_current_user(user: User | None = Depends(get_optional_current_user)) -> MeResponse:
-    if not user:
-        return MeResponse(user=None)
-    return MeResponse(user=_to_user_response(user))
-
-
-@router.post("/logout")
-async def logout(response: Response) -> dict[str, bool]:
-    response.delete_cookie("access_token")
-    return {"success": True}
+async def me(user: User | None = Depends(get_optional_current_user)) -> MeResponse:
+    return MeResponse(user=_to_user_response(user) if user else None)

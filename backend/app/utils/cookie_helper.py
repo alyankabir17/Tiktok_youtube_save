@@ -2,10 +2,8 @@ import base64
 import os
 import re
 from pathlib import Path
-from app.config import settings
 
-TEMP_DIR = Path(settings.TEMP_DIR)
-TEMP_DIR.mkdir(parents=True, exist_ok=True)
+from app.config import settings
 
 
 def parse_and_write_netscape_cookies(raw_cookies: str, output_path: str | Path, domain_keyword: str | None = None) -> str | None:
@@ -29,8 +27,8 @@ def parse_and_write_netscape_cookies(raw_cookies: str, output_path: str | Path, 
             decoded = base64.b64decode(cleaned, validate=True).decode("utf-8")
             if "# Netscape" in decoded or "\t" in decoded or "youtube" in decoded or "instagram" in decoded or "tiktok" in decoded:
                 cleaned = decoded
-        except Exception:
-            pass
+        except ValueError:
+            pass  # not Base64
 
     # 2. Normalize escaped newlines
     cleaned = cleaned.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\r\n", "\n")
@@ -80,7 +78,9 @@ def parse_and_write_netscape_cookies(raw_cookies: str, output_path: str | Path, 
 
     try:
         out_file.parent.mkdir(parents=True, exist_ok=True)
-        with open(out_file, "w", encoding="utf-8") as f:
+        # These cookies are a login, so other users of this computer must not be able to read them
+        out_file.unlink(missing_ok=True)
+        with open(os.open(out_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
             f.write(file_content)
         return str(out_file)
     except Exception:
@@ -103,41 +103,20 @@ def file_contains_domain(file_path: str, domain_keyword: str) -> bool:
         return False
 
 
-def get_platform_cookie_file(
-    platform: str,
-    cookie_file_setting: str | None,
-    cookie_env_raw: str | None,
-    candidate_filenames: list[str] | None = None,
-) -> str | None:
+def cookie_options(platform: str, cookie_file: str | None = None, cookie_text: str | None = None) -> dict:
+    """The yt-dlp option for this site's cookies, or nothing when there are none.
+
+    Looks at the configured file, then at the configured text, then for cookies.txt beside the app.
+    A file only counts when it holds cookies for this site.
     """
-    Finds or extracts a valid cookie file for a specific platform.
-    Ensures that generic cookie files aren't mistakenly passed to platforms
-    they don't support.
-    """
-    domain_map = {
-        "youtube": "youtube.com",
-        "tiktok": "tiktok.com",
-        "instagram": "instagram.com",
-        "vimeo": "vimeo.com",
-    }
-    target_domain = domain_map.get(platform.lower(), platform.lower())
-
-    # 1. Explicit cookie file setting
-    if cookie_file_setting and os.path.exists(cookie_file_setting):
-        if file_contains_domain(cookie_file_setting, target_domain):
-            return cookie_file_setting
-
-    # 2. Raw cookie string in env vars
-    if cookie_env_raw and cookie_env_raw.strip():
-        tmp_path = TEMP_DIR / f"{platform}_cookies.txt"
-        parsed = parse_and_write_netscape_cookies(cookie_env_raw, tmp_path, target_domain)
-        if parsed:
-            return parsed
-
-    # 3. Candidate files on disk
-    candidates = candidate_filenames or [f"{platform}_cookies.txt", "cookies.txt", "../cookies.txt"]
-    for candidate in candidates:
-        if os.path.exists(candidate) and file_contains_domain(candidate, target_domain):
-            return candidate
-
-    return None
+    domain = f"{platform}.com"
+    if cookie_file and file_contains_domain(cookie_file, domain):
+        return {"cookiefile": cookie_file}
+    if cookie_text:
+        saved = parse_and_write_netscape_cookies(cookie_text, settings.temp_path / f"{platform}_cookies.txt", domain)
+        if saved:
+            return {"cookiefile": saved}
+    for name in (f"{platform}_cookies.txt", "cookies.txt", "../cookies.txt"):
+        if file_contains_domain(name, domain):
+            return {"cookiefile": name}
+    return {}
