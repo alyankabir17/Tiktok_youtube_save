@@ -21,6 +21,9 @@ services:
       - .env
     environment:
       POT_PROVIDER_URL: http://pot-provider:4416
+      MEDIA_DIR: /data/media
+    volumes:
+      - media_data:/data/media
     depends_on:
       postgres:
         condition: service_healthy
@@ -53,5 +56,6 @@ services:
       retries: 10
 
 volumes:
+  media_data:
   postgres_data:
   caddy_data:

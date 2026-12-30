@@ -99,8 +99,7 @@ DESIGN.md           the design rules
 
 ```bash
 cd backend
-docker compose up -d --build
-docker compose exec api alembic upgrade head
+docker compose up -d --build   # also updates the database tables
 ```
 
 The frontend is a static site: `npm run build` writes it to `frontend/dist`. Set `VITE_API_URL` to the address of

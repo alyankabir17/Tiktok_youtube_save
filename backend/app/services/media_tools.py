@@ -173,7 +173,7 @@ async def analyze(path: Path) -> Analysis:
     waveform, bpm = await asyncio.to_thread(lambda: (waveform_peaks(samples), estimate_bpm(samples)))
 
     _, log = await _run(
-        "ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "ebur128=framelog=quiet", "-f", "null", "-"
+        "ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "ebur128=framelog=verbose", "-f", "null", "-"
     )
     readings = re.findall(r"I:\s+(-?[\d.]+) LUFS", log)
     loudness = float(readings[-1]) if readings else None

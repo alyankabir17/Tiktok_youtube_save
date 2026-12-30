@@ -16,7 +16,8 @@ ENV PIP_NO_WARN_SCRIPT_LOCATION=1 PYTHONUNBUFFERED=1
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt --disable-pip-version-check
 
-RUN useradd --create-home app && mkdir -p /tmp/downloads && chown app:app /tmp/downloads
+# /data/media holds the Remix files. A new volume mounted there keeps this owner.
+RUN useradd --create-home app && mkdir -p /tmp/downloads /data/media && chown app:app /tmp/downloads /data/media
 
 # Owned by the app user, so it works whatever permissions the source files have
 COPY --chown=app:app . .
@@ -26,4 +27,5 @@ EXPOSE 8000
 
 # One worker: download progress and rate limits are kept in memory.
 # The API is only reachable through Caddy, so its forwarded headers are trusted.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+# Migrations run first, so a new or older database is ready before the API answers.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips '*'"]
