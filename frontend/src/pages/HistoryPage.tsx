@@ -6,15 +6,17 @@ import {
   useListHistory,
   useDeleteHistoryItem,
   getListHistoryQueryKey,
+  toApiUrl,
 } from "@workspace/api-client-react";
 import type { HistoryItem } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
 import { Seo } from "@/components/seo/Seo";
-import { AlertCircle, ExternalLink, Film, Music, Trash2 } from "lucide-react";
+import { AlertCircle, Download, ExternalLink, Film, Music, Trash2 } from "lucide-react";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { formatBytes, formatRelative } from "@/lib/utils/format";
 import { PLATFORM_NAMES } from "@/lib/utils/url-validator";
 import { errorText } from "@/lib/remix/api";
+import { deadline } from "@/lib/remix/draft";
 import { toast } from "sonner";
 import { AnimatePresence, motion } from "framer-motion";
 
@@ -114,7 +116,7 @@ export default function HistoryPage() {
                 layout="position"
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-                className="flex items-center gap-4 py-3.5 not-last:border-b"
+                className="flex items-center gap-4 py-3.5 not-last:border-b max-sm:flex-wrap max-sm:gap-y-1"
               >
                 <div className="well grid h-14 w-24 shrink-0 place-items-center overflow-hidden rounded-lg text-muted-foreground">
                   {it.thumbnailUrl ? (
@@ -132,9 +134,17 @@ export default function HistoryPage() {
                     <span>{it.format.toUpperCase()}{it.quality ? ` ${it.quality}` : ""}</span>
                     <span>{formatBytes(it.fileSize)}</span>
                     <span>{formatRelative(it.downloadedAt)}</span>
+                    {it.expiresAt && <span>Download again before {deadline(it.expiresAt)}</span>}
                   </p>
                 </div>
-                <div className="flex shrink-0">
+                <div className="flex shrink-0 max-sm:w-full max-sm:justify-end">
+                  {it.downloadUrl && (
+                    <Button asChild variant="ghost" size="icon">
+                      <a href={toApiUrl(it.downloadUrl)} title="Download again" aria-label="Download again">
+                        <Download />
+                      </a>
+                    </Button>
+                  )}
                   <Button asChild variant="ghost" size="icon">
                     <a href={it.originalUrl} target="_blank" rel="noreferrer" title="Open original" aria-label="Open original">
                       <ExternalLink />
@@ -165,7 +175,7 @@ export default function HistoryPage() {
         action="Remove"
         onConfirm={() => removing && handleDelete(removing.id)}
       >
-        It disappears from your history. The file you downloaded stays on your device.
+        It disappears from your history{removing?.downloadUrl ? ", and our copy of the file is deleted" : ""}. The file you downloaded stays on your device.
       </ConfirmDelete>
     </div>
   );

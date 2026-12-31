@@ -21,16 +21,26 @@ def _sweep(now: float) -> None:
         del _hits[key]
 
 
+def _address(request: Request) -> str:
+    return f"ip:{request.client.host if request.client else 'unknown'}"
+
+
 async def check_rate_limit(request: Request) -> None:
     """Hourly limit per endpoint: by user when signed in, otherwise by IP address."""
+    if user_id := signed_in_id(request):
+        _count(request, f"user:{user_id}", settings.AUTH_RATE_LIMIT_PER_HOUR)
+    else:
+        _count(request, _address(request), settings.ANON_RATE_LIMIT_PER_HOUR)
+
+
+async def check_sign_in_limit(request: Request) -> None:
+    """Always by IP address. Otherwise every new account would bring more tries at someone's password."""
+    _count(request, _address(request), settings.ANON_RATE_LIMIT_PER_HOUR)
+
+
+def _count(request: Request, caller: str, limit: int) -> None:
     now = time.monotonic()
     _sweep(now)
-
-    if user_id := signed_in_id(request):
-        caller, limit = f"user:{user_id}", settings.AUTH_RATE_LIMIT_PER_HOUR
-    else:
-        caller, limit = f"ip:{request.client.host if request.client else 'unknown'}", settings.ANON_RATE_LIMIT_PER_HOUR
-
     hits = _hits[f"{request.url.path}|{caller}"]
     while hits and now - hits[0] > WINDOW_SECONDS:
         hits.popleft()

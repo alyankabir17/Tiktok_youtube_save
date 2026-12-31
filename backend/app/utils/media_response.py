@@ -8,9 +8,10 @@ from urllib.parse import quote
 import aiofiles
 import jwt
 from fastapi import HTTPException, Request
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 
 from app.config import settings
+from app.services import storage
 
 DAY = 86400
 CHUNK = 256 * 1024
@@ -42,6 +43,13 @@ def media_file(relative_path: str) -> Path:
     if not path.is_file():
         raise HTTPException(404, "This file has been deleted. Import the song or make the remix again.")
     return path
+
+
+async def bucket_response(key: str, filename: str | None = None, download: bool = True) -> Response:
+    """Send the browser to the file in the bucket."""
+    if not settings.r2_enabled:
+        raise HTTPException(503, "The storage for saved files isn't set up here.")
+    return RedirectResponse(await storage.link(key, filename, download), headers={"Cache-Control": "no-store"})
 
 
 def media_response(request: Request, path: Path, filename: str, download: bool) -> Response:

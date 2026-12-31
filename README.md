@@ -3,11 +3,11 @@
 Save videos and audio from TikTok, YouTube, Instagram and Vimeo, and mix songs together in the Remix studio.
 
 - Paste a link, choose video (MP4) or audio (MP3) and a quality, and follow the progress of the download
-- Optional account with a download history
+- Optional account with a download history. Each browser tab has its own sign-in, which ends when the tab is closed
 - **Remix**: bring in songs from YouTube or from files on your computer, cut and order them on a timeline, and
   export one mix. Only the accounts you list can use it
 - Media is never stored in the database. Downloads are deleted after 1 hour, songs and remixes after 24 hours.
-  With a Cloudflare R2 bucket, finished remixes are kept until you delete them
+  With a Cloudflare R2 bucket, finished remixes and the downloads of signed-in people are kept there for 10 days
 
 Videos with copy protection (DRM) can't be downloaded.
 
@@ -62,8 +62,9 @@ Every backend setting is explained in [backend/.env.example](backend/.env.exampl
 |---|---|
 | `DATABASE_URL` | The PostgreSQL connection |
 | `ALLOWED_ORIGINS` | The websites that may use the API |
+| `MAX_VIDEO_SIZE_MB` | The largest file that can be downloaded from a link (2048, which is 2 GB) |
 | `REMIX_OWNER_EMAILS` | The accounts that may use Remix. Create the account first, then list its email |
-| `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Optional private Cloudflare R2 bucket for finished remixes. Nothing is added beyond `R2_MAX_GB` (9), because Cloudflare charges above 10 GB |
+| `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Optional private Cloudflare R2 bucket for finished remixes and signed-in people's downloads. Files are deleted after `R2_KEEP_DAYS` (10). Nothing is added beyond `R2_MAX_GB` (9), because Cloudflare charges above 10 GB |
 | `YOUTUBE_COOKIE_FILE` | A `cookies.txt` for when YouTube asks to sign in |
 
 ## Check your changes

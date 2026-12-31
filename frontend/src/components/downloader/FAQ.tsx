@@ -33,11 +33,11 @@ const FAQS = [
   },
   {
     q: "Is there a limit on how many videos I can download?",
-    a: "Without an account you get 30 downloads per hour. With a free account you get 120 per hour. We use these limits to keep the service fast for everyone.",
+    a: "Without an account you get 30 downloads per hour. With a free account you get 120 per hour. Each file can be up to 2 GB. We use these limits to keep the service fast for everyone.",
   },
   {
     q: "How long are files stored on your servers?",
-    a: "Downloaded files live on our servers for 1 hour so they can be sent to you, then they're automatically deleted. We never permanently store your videos.",
+    a: "Without an account, for 1 hour, so the file can be sent to you. If you're signed in, we may keep a private copy for 10 days so you can download it again from your history. After that it's permanently deleted, and you can delete it sooner by removing it from your history.",
   },
 ];
 

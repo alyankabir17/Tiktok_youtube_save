@@ -134,6 +134,9 @@ class HistoryItemResponse(BaseModel):
     file_size: int | None = Field(default=None, alias="fileSize")
     downloaded_at: datetime = Field(alias="downloadedAt")
     original_url: str = Field(alias="originalUrl")
+    # Only while the bucket has a copy
+    download_url: str | None = Field(default=None, alias="downloadUrl")
+    expires_at: datetime | None = Field(default=None, alias="expiresAt")
 
 
 class HistoryListResponse(BaseModel):

@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import yt_dlp
+from yt_dlp.utils import DownloadCancelled
 
 from app.config import settings
 from app.services import progress_manager
@@ -63,6 +64,32 @@ def _refuse_live(info: dict, *, incomplete: bool = False) -> str | None:
     return "Live stream" if info.get("is_live") else None  # it would never finish
 
 
+class TooBig(DownloadCancelled):
+    """yt-dlp passes this kind of error on straight away."""
+
+    def __init__(self, size: float):
+        limit = settings.MAX_VIDEO_SIZE_MB / 1024
+        super().__init__(
+            f"This file is too big: about {size / 1024**3:.1f} GB. The limit is {limit:g} GB. Choose a lower quality."
+        )
+
+
+def _limit_size(ydl: yt_dlp.YoutubeDL) -> None:
+    """Stop a download that is over MAX_VIDEO_SIZE_MB: at the start when its size is known, otherwise on the way."""
+    limit = settings.MAX_VIDEO_SIZE_MB * 1024**2
+    finished: list[int] = []  # video and sound can come as two files
+
+    def check(event: dict) -> None:
+        so_far = event.get("downloaded_bytes") or 0
+        size = sum(finished) + max(so_far, event.get("total_bytes") or 0)
+        if size > limit:
+            raise TooBig(size)
+        if event["status"] == "finished":
+            finished.append(event.get("total_bytes") or so_far)
+
+    ydl.add_progress_hook(check)
+
+
 def extract(url: str, attempts: Iterable[dict], progress_id: uuid.UUID | None = None, download: bool = False) -> dict:
     """Read or download a link, trying each set of options in turn."""
     last_error: Exception | None = None
@@ -70,9 +97,12 @@ def extract(url: str, attempts: Iterable[dict], progress_id: uuid.UUID | None = 
         try:
             with yt_dlp.YoutubeDL(attempt) as ydl:
                 if download:
+                    _limit_size(ydl)
                     progress_manager.watch(ydl, progress_id)
                 if info := ydl.extract_info(url, download=download):
                     return info
+        except TooBig:
+            raise  # it is as big with the other options
         except Exception as exc:
             last_error = exc
             logger.warning("Attempt %s failed: %s", number, exc)
@@ -118,10 +148,17 @@ async def save(
     """Download a link to TEMP_DIR."""
     job_id = str(uuid.uuid4())
     extra = extra | {"outtmpl": str(settings.temp_path / f"{job_id}.%(ext)s")}
-    info = _one_video(await asyncio.to_thread(extract, url, attempts(extra), progress_id, True))
-    path = find_file(job_id)
-    if path is None:
-        raise RuntimeError("The download finished without a file. Try again.")
+    try:
+        info = _one_video(await asyncio.to_thread(extract, url, attempts(extra), progress_id, True))
+        path = find_file(job_id)
+        if path is None:
+            raise RuntimeError("The download finished without a file. Try again.")
+        if path.stat().st_size > settings.MAX_VIDEO_SIZE_MB * 1024**2:  # turned into a bigger kind, like WAV
+            raise TooBig(path.stat().st_size)
+    except TooBig:
+        for part in settings.temp_path.glob(f"{job_id}.*"):
+            part.unlink(missing_ok=True)
+        raise
     title = _title(info, f"{platform}-video")
     name = "".join(ch for ch in title if ch.isalnum() or ch in " -_").strip() or f"{platform}-video"
     return {

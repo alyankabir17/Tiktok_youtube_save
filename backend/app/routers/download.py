@@ -3,7 +3,7 @@ import shutil
 import uuid
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,7 +20,7 @@ from app.models.schemas import (
 )
 from app.models.user import User
 from app.services import progress_manager, ytdlp
-from app.services.history_service import create_history_entry, get_download_stats
+from app.services.history_service import create_history_entry, get_download_stats, store_download
 from app.services.instagram import download_instagram, get_instagram_info
 from app.services.tiktok import download_tiktok, get_tiktok_info
 from app.services.vimeo import download_vimeo, get_vimeo_info
@@ -56,6 +56,7 @@ async def get_video_info(payload: DownloadInfoRequest):
 async def start_download(
     payload: DownloadStartRequest,
     request: Request,
+    background: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     user: User | None = Depends(get_user_if_reachable),
 ):
@@ -84,7 +85,7 @@ async def start_download(
 
     if user:
         try:
-            await create_history_entry(
+            item = await create_history_entry(
                 db,
                 user_id=user.id,
                 platform=platform,
@@ -97,6 +98,8 @@ async def start_download(
                 file_size=result["file_size"],
                 ip_address=request.client.host if request.client else None,
             )
+            if path := ytdlp.find_file(result["job_id"]):  # after the answer, so nobody waits for it
+                background.add_task(store_download, item.id, path, result["filename"])
         except Exception:  # the file is ready, so a lost database connection must not take it away
             logger.warning("Could not add a download to the history", exc_info=True)
 

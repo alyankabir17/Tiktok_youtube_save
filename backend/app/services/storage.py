@@ -1,12 +1,15 @@
-"""Keeps finished remixes in a private Cloudflare R2 bucket, when the R2_ settings are filled in.
+"""Keeps finished remixes and signed-in people's downloads in a private Cloudflare R2 bucket.
 
-The database holds only the name, "r2:<file>". Anything that doesn't work here leaves the file on this
-machine, where it is deleted after MEDIA_KEEP_HOURS as it is without a bucket.
+Only used when the R2_ settings are filled in. Files are deleted for good after R2_KEEP_DAYS
+(tasks/bucket_cleanup.py). When something doesn't work here, the file on this machine is used as if
+there were no bucket.
 """
 
 import asyncio
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
@@ -15,9 +18,20 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-MARK = "r2:"
-FOLDER = "remixes/"
+REMIXES = "remixes/"
+DOWNLOADS = "downloads/"
 LINK_SECONDS = 6 * 3600
+TYPES = {
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mkv": "video/x-matroska",
+    ".mov": "video/quicktime",
+}
+
+# One upload at a time: it saves memory, and two files can't both take the last free space
+_uploads = ThreadPoolExecutor(max_workers=1, thread_name_prefix="r2-upload")
 
 
 class _Cancelled(Exception):
@@ -46,25 +60,20 @@ def _client():
     )
 
 
-def in_bucket(name: str) -> bool:
-    return name.startswith(MARK)
+def _disposition(kind: str, filename: str) -> str:
+    return f"{kind}; filename*=UTF-8''{quote(filename, safe='')}"
 
 
-def _key(name: str) -> str:
-    return FOLDER + name.removeprefix(MARK)
+def _files(prefix: str = "") -> list[dict]:
+    pages = _client().get_paginator("list_objects_v2").paginate(Bucket=settings.R2_BUCKET, Prefix=prefix)
+    return [item for page in pages for item in page.get("Contents", [])]
 
 
-def _used_bytes() -> int:
-    """Everything in the bucket, including files this app didn't put there."""
-    pages = _client().get_paginator("list_objects_v2").paginate(Bucket=settings.R2_BUCKET)
-    return sum(item["Size"] for page in pages for item in page.get("Contents", []))
-
-
-def _upload(path: Path, cancelled: threading.Event) -> bool:
-    if _used_bytes() + path.stat().st_size > settings.R2_MAX_GB * 1e9:
-        logger.warning("The bucket has reached R2_MAX_GB, so %s stays on this machine", path.name)
+def _upload(path: Path, key: str, filename: str, cancelled: threading.Event) -> bool:
+    used = sum(item["Size"] for item in _files())  # everything, including files this app didn't put there
+    if used + path.stat().st_size > settings.R2_MAX_GB * 1e9:
+        logger.warning("The bucket has reached R2_MAX_GB, so %s was not added", key)
         return False
-
     from boto3.s3.transfer import TransferConfig
 
     def check(_bytes: int) -> None:
@@ -74,49 +83,54 @@ def _upload(path: Path, cancelled: threading.Event) -> bool:
     _client().upload_file(
         str(path),
         settings.R2_BUCKET,
-        _key(path.name),
-        ExtraArgs={"ContentType": "audio/mpeg" if path.suffix == ".mp3" else "video/mp4"},
+        key,
+        ExtraArgs={
+            "ContentType": TYPES.get(path.suffix, "application/octet-stream"),
+            "ContentDisposition": _disposition("attachment", filename),
+        },
         Callback=check,
         Config=TransferConfig(max_concurrency=2),  # gentle on a small server and a weak connection
     )
     if cancelled.is_set():  # too late to stop it, so take it out again
-        _client().delete_object(Bucket=settings.R2_BUCKET, Key=_key(path.name))
+        _client().delete_object(Bucket=settings.R2_BUCKET, Key=key)
         return False
     return True
 
 
-async def store(path: Path) -> str:
-    """Copy a finished file to the bucket. Returns the name to remember: the bucket's, or the local one."""
+async def store(path: Path, key: str, filename: str) -> bool:
+    """Copy a finished file to the bucket. False means it isn't there."""
     if not settings.r2_enabled:
-        return path.name
+        return False
     cancelled = threading.Event()
     try:
-        if await asyncio.to_thread(_upload, path, cancelled):
-            return MARK + path.name
+        return await asyncio.get_running_loop().run_in_executor(_uploads, _upload, path, key, filename, cancelled)
     except asyncio.CancelledError:
         cancelled.set()
         raise
     except Exception as exc:
-        logger.warning("Could not store %s in the bucket, so it stays on this machine: %s", path.name, type(exc).__name__)
-    return path.name
+        logger.warning("Could not store %s in the bucket: %s", key, type(exc).__name__)
+        return False
 
 
-async def delete(name: str) -> None:
+async def delete(key: str) -> bool:
     try:
-        await asyncio.to_thread(lambda: _client().delete_object(Bucket=settings.R2_BUCKET, Key=_key(name)))
+        await asyncio.to_thread(lambda: _client().delete_object(Bucket=settings.R2_BUCKET, Key=key))
+        return True
     except Exception as exc:
-        logger.warning("Could not delete %s from the bucket: %s", name, type(exc).__name__)
+        logger.warning("Could not delete %s from the bucket: %s", key, type(exc).__name__)
+        return False
 
 
-def link(name: str, filename: str, download: bool) -> str:
-    """A temporary address the browser can play or download the file from. Made here, without asking R2."""
-    kind = "attachment" if download else "inline"
-    return _client().generate_presigned_url(
-        "get_object",
-        Params={
-            "Bucket": settings.R2_BUCKET,
-            "Key": _key(name),
-            "ResponseContentDisposition": f"{kind}; filename*=UTF-8''{quote(filename, safe='')}",
-        },
-        ExpiresIn=LINK_SECONDS,
+async def older_than(prefix: str, cutoff: datetime) -> list[str]:
+    files = await asyncio.to_thread(_files, prefix)
+    return [item["Key"] for item in files if item["LastModified"] < cutoff]
+
+
+async def link(key: str, filename: str | None = None, download: bool = True) -> str:
+    """A temporary address for the browser. Made here, without asking R2."""
+    params = {"Bucket": settings.R2_BUCKET, "Key": key}
+    if filename:  # otherwise the name it was stored under
+        params["ResponseContentDisposition"] = _disposition("attachment" if download else "inline", filename)
+    return await asyncio.to_thread(
+        lambda: _client().generate_presigned_url("get_object", Params=params, ExpiresIn=LINK_SECONDS)
     )

@@ -32,6 +32,7 @@ class DownloadHistory(Base):
         index=True,
     )
     ip_address: Mapped[str | None] = mapped_column(INET, nullable=True)
+    # completed, or stored while the bucket has a copy named after this id
     status: Mapped[str] = mapped_column(String(20), default="completed", nullable=False)
 
     user = relationship("User", back_populates="history")

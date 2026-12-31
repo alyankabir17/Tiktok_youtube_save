@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 
 import bcrypt
 import jwt
@@ -16,8 +17,14 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode()[:MAX_BYTES], bcrypt.gensalt()).decode()
 
 
+@lru_cache
+def _nobodys_hash() -> str:
+    return hash_password("nobody has this password")
+
+
 def verify_password(password: str, hashed: str | None) -> bool:
     if not hashed:
+        bcrypt.checkpw(password.encode()[:MAX_BYTES], _nobodys_hash().encode())  # takes as long as a real check
         return False
     try:
         return bcrypt.checkpw(password.encode()[:MAX_BYTES], hashed.encode())

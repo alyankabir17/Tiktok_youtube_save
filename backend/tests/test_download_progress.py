@@ -4,7 +4,7 @@ import subprocess
 import threading
 import uuid
 from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import yt_dlp
@@ -94,3 +94,62 @@ def test_tiktok_mp3_can_be_downloaded(site, seen, monkeypatch):
         assert client.get(f"/api/download/progress/{job}").json()["stage"] == "starting"
         assert client.get("/api/download/progress/not-an-id").status_code == 422
     (settings.temp_path / f"{done.json()['jobId']}.mp3").unlink()
+
+
+@pytest.mark.parametrize("size_known", [True, False])
+def test_a_file_over_the_limit_stops_early(site, monkeypatch, size_known):
+    sent = [0]
+
+    class Big(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            if size_known:
+                self.send_header("Content-Length", str(50 * 1024**2))
+            self.end_headers()
+            try:
+                self.wfile.write((site[1] / "both.mp4").read_bytes()[:4096])
+                for _ in range(50):
+                    self.wfile.write(b"x" * 1024**2)
+                    sent[0] += 1
+            except OSError:
+                pass  # the download was stopped
+
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.end_headers()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Big)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(ytdlp, "SITES", ["generic"])
+    monkeypatch.setattr(settings, "MAX_VIDEO_SIZE_MB", 5)
+    real = tiktok.download_tiktok
+    link = f"http://127.0.0.1:{server.server_port}/big.mp4"
+    monkeypatch.setattr(download, "download_tiktok", lambda url, *rest: real(link, *rest))
+    before = set(settings.temp_path.glob("*"))
+    with TestClient(app) as client:
+        body = {"url": "https://www.tiktok.com/@a/video/1", "format": "mp4", "quality": "best"}
+        answer = client.post("/api/download/start", json=body)
+    server.shutdown()
+    assert answer.status_code == 400 and "too big" in answer.json()["message"], answer.text
+    assert sent[0] < 25  # it did not fetch everything first
+    assert set(settings.temp_path.glob("*")) == before  # and left nothing behind
+
+
+def test_video_and_sound_count_together(site, tmp_path, monkeypatch):
+    base, folder = site
+    parts = [(folder / name).stat().st_size for name in ("video.mp4", "sound.m4a")]
+    monkeypatch.setattr(settings, "MAX_VIDEO_SIZE_MB", (sum(parts) - 1000) / 1024**2)
+    formats = [
+        {"format_id": "v", "url": f"{base}/video.mp4", "ext": "mp4", "vcodec": "avc1", "acodec": "none"},
+        {"format_id": "a", "url": f"{base}/sound.m4a", "ext": "m4a", "vcodec": "none", "acodec": "mp4a"},
+    ]
+    info = {"id": "x", "title": "x", "extractor": "test", "extractor_key": "Test", "webpage_url": base, "formats": formats}
+    options = {"quiet": True, "outtmpl": str(tmp_path / "out.%(ext)s"), "format": "bv+ba"}
+    with yt_dlp.YoutubeDL(options) as ydl, pytest.raises(ytdlp.TooBig):
+        ytdlp._limit_size(ydl)
+        ydl.process_ie_result(info, download=True)

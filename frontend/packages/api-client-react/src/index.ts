@@ -43,6 +43,8 @@ export interface HistoryItem {
   quality: string | null;
   fileSize: number | null;
   downloadedAt: string;
+  downloadUrl: string | null; // while the server still has a copy
+  expiresAt: string | null;
 }
 
 interface BlogPost {
@@ -57,8 +59,10 @@ const API_URL = String(import.meta.env.VITE_API_URL || "http://localhost:8000").
 const TOKEN_KEY = "videosave_token";
 
 export const toApiUrl = (path: string) => API_URL + path;
-export const getStoredToken = () => localStorage.getItem(TOKEN_KEY);
-export const signOut = () => localStorage.removeItem(TOKEN_KEY);
+// Every tab has its own sign-in, which ends when the tab is closed. localStorage would share it between tabs.
+export const getStoredToken = () => sessionStorage.getItem(TOKEN_KEY);
+export const signOut = () => sessionStorage.removeItem(TOKEN_KEY);
+localStorage.removeItem(TOKEN_KEY); // left by earlier versions
 
 /** Call the backend. An error it answers with is thrown with its own message; no answer at all is a TypeError. */
 export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
@@ -109,7 +113,7 @@ export function useGetDownloadStats() {
 
 async function signIn(path: string, data: object): Promise<void> {
   const { accessToken } = await post<{ accessToken: string }>(path, data);
-  localStorage.setItem(TOKEN_KEY, accessToken);
+  sessionStorage.setItem(TOKEN_KEY, accessToken);
 }
 
 export function useLogin() {

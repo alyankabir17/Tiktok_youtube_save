@@ -3,7 +3,7 @@
 State lives in the database, so work that was interrupted by a restart is picked up again.
 Only live percentages are kept in memory. Media files are temporary: they are deleted
 MEDIA_KEEP_HOURS after a song was imported or last used, or a remix was made. With an R2 bucket,
-finished remixes are kept there instead.
+finished remixes go there instead, and are deleted after R2_KEEP_DAYS.
 """
 
 import asyncio
@@ -12,7 +12,7 @@ import os
 import re
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import case, select, update
@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 CLEANUP_EVERY_SECONDS = 600
 RESUME_EVERY_SECONDS = 30
+IN_BUCKET = "r2:"  # start of Remix.output_file for a file that is in the bucket
 
 progress: dict[uuid.UUID, int] = {}
 _songs: asyncio.Queue[uuid.UUID] = asyncio.Queue()
@@ -55,10 +56,23 @@ def expires_at(path: Path) -> datetime | None:
     return datetime.fromtimestamp(path.stat().st_mtime + settings.MEDIA_KEEP_HOURS * 3600, UTC)
 
 
+def bucket_key(output_file: str) -> str:
+    return storage.REMIXES + output_file.removeprefix(IN_BUCKET)
+
+
+def output_expires_at(output_file: str) -> datetime | None:
+    if not output_file.startswith(IN_BUCKET):
+        return expires_at(remix_path(output_file))
+    if settings.R2_KEEP_DAYS <= 0:
+        return None
+    made = int(output_file.rsplit("-", 1)[1].split(".")[0])  # the name ends in the time it was made
+    return datetime.fromtimestamp(made, UTC) + timedelta(days=settings.R2_KEEP_DAYS)
+
+
 async def delete_output(name: str) -> None:
     """Delete a finished remix, wherever it is kept."""
-    if storage.in_bucket(name):
-        await storage.delete(name)
+    if name.startswith(IN_BUCKET):
+        await storage.delete(bucket_key(name))
     else:
         remix_path(name).unlink(missing_ok=True)
 
@@ -164,7 +178,8 @@ async def _render_remix(remix_id: uuid.UUID) -> None:
         )
         media = await media_tools.probe(output)
         size = output.stat().st_size
-        kept_as = await storage.store(output)
+        stored = await storage.store(output, storage.REMIXES + output.name, f"{remix.title}{output.suffix}")
+        kept_as = IN_BUCKET + output.name if stored else output.name
         await _set(
             Remix,
             remix_id,
@@ -174,7 +189,7 @@ async def _render_remix(remix_id: uuid.UUID) -> None:
             output_duration=media.duration,
             needs_render=False,
         )
-        if kept_as != output.name:
+        if stored:
             output.unlink(missing_ok=True)
         if remix.output_file and remix.output_file != kept_as:
             await delete_output(remix.output_file)
@@ -183,6 +198,22 @@ async def _render_remix(remix_id: uuid.UUID) -> None:
         await _set(Remix, remix_id, status="failed", error=clean_error_message(exc)[:500])
     finally:
         progress.pop(remix_id, None)
+
+
+async def forget_output(db, output_file: str) -> None:
+    """The finished file is about to be deleted, so its remix has to be made again."""
+    await db.execute(
+        update(Remix)
+        .where(Remix.output_file == output_file)
+        .values(
+            status=case((Remix.status == "ready", "draft"), else_=Remix.status),
+            output_file=None,
+            output_size=None,
+            output_duration=None,
+            needs_render=True,
+        )
+    )
+    await db.commit()
 
 
 def _old_files(folder: str, name_pattern: str) -> list[Path]:
@@ -214,18 +245,7 @@ async def expire_files() -> None:
             await db.commit()
             path.unlink(missing_ok=True)
         for path in _old_files("remixes", unique_id + r"-\d+\..+"):
-            await db.execute(
-                update(Remix)
-                .where(Remix.output_file == path.name)
-                .values(
-                    status=case((Remix.status == "ready", "draft"), else_=Remix.status),
-                    output_file=None,
-                    output_size=None,
-                    output_duration=None,
-                    needs_render=True,
-                )
-            )
-            await db.commit()
+            await forget_output(db, path.name)
             path.unlink(missing_ok=True)
 
 

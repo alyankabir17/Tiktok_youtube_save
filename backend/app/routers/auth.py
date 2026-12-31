@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_db
-from app.middleware.rate_limiter import check_rate_limit
+from app.middleware.rate_limiter import check_sign_in_limit
 from app.models.schemas import (
     MeResponse,
     TokenResponse,
@@ -39,7 +39,7 @@ def _signed_in(user: User) -> TokenResponse:
     return TokenResponse(access_token=create_access_token(user), user=_to_user_response(user))
 
 
-@router.post("/register", response_model=TokenResponse, dependencies=[Depends(check_rate_limit)])
+@router.post("/register", response_model=TokenResponse, dependencies=[Depends(check_sign_in_limit)])
 async def register(request: UserRegisterRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
     taken = HTTPException(status.HTTP_400_BAD_REQUEST, "Email already registered")
     if await get_user_by_email(db, request.email):
@@ -58,11 +58,13 @@ async def register(request: UserRegisterRequest, db: AsyncSession = Depends(get_
     return _signed_in(user)
 
 
-@router.post("/login", response_model=TokenResponse, dependencies=[Depends(check_rate_limit)])
+@router.post("/login", response_model=TokenResponse, dependencies=[Depends(check_sign_in_limit)])
 async def login(request: UserLoginRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
     user = await get_user_by_email(db, request.email)
-    # Checking a password is slow on purpose, so it runs beside the other requests
-    if not user or not await asyncio.to_thread(verify_password, request.password, user.password_hash):
+    # Checking a password is slow on purpose, so it runs beside the other requests. It also runs without an
+    # account: a faster answer would tell which emails are registered.
+    password_hash = user.password_hash if user else None
+    if not await asyncio.to_thread(verify_password, request.password, password_hash) or not user:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
     return _signed_in(user)
 

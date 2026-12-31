@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import subprocess
@@ -8,13 +9,17 @@ import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 from yt_dlp.utils import DownloadError
 
+from app import database
 from app.config import Settings, settings
 from app.main import app
+from app.middleware import rate_limiter
+from app.models.user import User
 from app.routers import download
-from app.services import youtube, ytdlp
+from app.services import auth_service, youtube, ytdlp
 from app.tasks import temp_cleanup
 from app.utils.cookie_helper import cookie_options
 from app.utils.errors import GENERIC, clean_error_message
@@ -159,3 +164,49 @@ def test_saved_cookies_are_private():
     saved = cookie_options("youtube", None, text)["cookiefile"]
     assert os.stat(saved).st_mode & 0o077 == 0
     assert cookie_options("tiktok", None, text) == {}
+
+
+@pytest.mark.parametrize(
+    "url,encrypted",
+    [
+        ("postgresql+asyncpg://u:p@aws-0-x.pooler.supabase.com:5432/postgres", True),
+        ("postgresql+asyncpg://u:p@10.1.2.3/db", True),
+        ("postgresql+asyncpg://u:p@localhost:5432/db", False),
+        ("postgresql+asyncpg://u:p@127.0.0.1:5432/db", False),
+        ("postgresql+asyncpg://u:p@postgres:5432/db", False),
+    ],
+)
+def test_a_database_on_the_internet_is_always_encrypted(url, encrypted):
+    assert database.needs_encryption(url) is encrypted
+
+
+def test_new_accounts_bring_no_extra_password_tries(monkeypatch):
+    monkeypatch.setattr(settings, "ANON_RATE_LIMIT_PER_HOUR", 3)
+
+    def request(user):
+        token = auth_service.create_access_token(User(id=user))
+        headers = [(b"authorization", f"Bearer {token}".encode())]
+        return Request({"type": "http", "path": "/tries", "headers": headers, "client": ("10.9.9.9", 1)})
+
+    for _ in range(3):
+        asyncio.run(rate_limiter.check_sign_in_limit(request(uuid.uuid4())))
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(rate_limiter.check_sign_in_limit(request(uuid.uuid4())))
+    assert refused.value.status_code == 429
+
+
+def test_an_unknown_email_takes_as_long_as_a_known_one():
+    hashed = auth_service.hash_password("right password")
+    auth_service.verify_password("x", None)  # the first call also prepares the hash
+
+    def seconds(value):
+        start = time.perf_counter()
+        assert not auth_service.verify_password("wrong password", value)
+        return time.perf_counter() - start
+
+    known, unknown = (min(seconds(value) for _ in range(3)) for value in (hashed, None))
+    assert unknown > known / 2
+
+
+def test_files_are_not_run_as_something_else(client):
+    assert client.get("/api/health").headers["x-content-type-options"] == "nosniff"

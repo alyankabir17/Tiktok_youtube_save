@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import time
 import uuid
+from datetime import UTC, datetime
 
 import asyncpg
 import numpy as np
@@ -17,10 +18,12 @@ from alembic import command
 from app.config import settings
 from app.database import engine
 from app.main import app
-from app.services import media_tools, remix_render, song_import, storage
+from app.routers import download
+from app.services import media_tools, remix_render, song_import
 from app.services.remix_render import Section
-from app.tasks import remix_worker
+from app.tasks import bucket_cleanup, remix_worker
 from app.utils.errors import clean_error_message
+from app.utils.media_response import sign_media
 
 from .conftest import TEST_DB
 
@@ -126,7 +129,7 @@ def client(sources):
         return {"title": f"Song {youtube_id[0]}", "channel": "Me"}
 
     song_import.download_song = fake_download
-    with TestClient(app) as c:
+    with TestClient(app, client=("127.0.0.1", 50000)) as c:  # the history stores a real address
         yield c
 
 
@@ -423,6 +426,60 @@ def test_file_song_comes_back_and_joins_a_remix(client, owner, songs, tmp_path):
     assert add_file(client, owner, path, song_id=songs["b"]["id"]).status_code == 409  # from YouTube
 
 
+def test_downloads_of_signed_in_people_go_to_the_bucket(client, owner, bucket, monkeypatch):
+    async def fake(url, fmt, quality, progress_id):
+        job = str(uuid.uuid4())
+        path = settings.temp_path / f"{job}.{fmt}"
+        path.write_bytes(b"x" * 2000)
+        return {"job_id": job, "filename": f"My clip.{fmt}", "file_size": 2000, "title": "My clip",
+                "thumbnail": None, "duration": 3}  # fmt: skip
+
+    monkeypatch.setattr(download, "download_tiktok", fake)
+    body = {"url": "https://www.tiktok.com/@a/video/1", "format": "mp4", "quality": "best"}
+
+    def history():
+        return client.get("/api/history", headers=owner).json()["items"]
+
+    assert client.post("/api/download/start", json=body).status_code == 200
+    assert not bucket.files  # nobody could find the copy of someone who isn't signed in
+
+    for fmt in ("mp4", "mp3"):  # video and audio
+        r = client.post("/api/download/start", json=body | {"format": fmt}, headers=owner)
+        assert r.status_code == 200, r.text
+        assert client.get(r.json()["downloadUrl"]).status_code == 200  # still sent straight away
+    items = history()
+    assert {i["format"] for i in items} == {"mp4", "mp3"}
+    assert set(bucket.files) == {f"downloads/{i['id']}" for i in items}
+    assert {n.split(".")[-1] for n in bucket.names.values()} == {"mp4", "mp3"}
+    for item in items:
+        assert item["expiresAt"]
+        again = client.get(item["downloadUrl"], follow_redirects=False)
+        assert again.status_code == 307 and item["id"] in again.headers["location"]
+
+    # A link to something else doesn't open the bucket
+    other = sign_media("songs/x.mp4", "x")
+    assert client.get(f"/api/history/file/{other}").status_code == 404
+    assert client.get("/api/history/file/nonsense").status_code == 403
+
+    # Removing it from the history deletes the copy; someone else can't
+    first, second = items
+    stranger = sign_up(client, "stranger@example.com")
+    assert client.delete(f"/api/history/{first['id']}", headers=stranger).status_code == 404
+    assert len(bucket.files) == 2
+    assert client.delete(f"/api/history/{first['id']}", headers=owner).status_code == 200
+    assert list(bucket.files) == [f"downloads/{second['id']}"]
+
+    bucket.age(f"downloads/{second['id']}", 10.1)
+    client.portal.call(bucket_cleanup.sweep)
+    assert not bucket.files
+    (left,) = history()  # the history stays, without a file
+    assert left["downloadUrl"] is None and left["expiresAt"] is None
+
+    bucket.broken = True  # the download itself still works
+    assert client.post("/api/download/start", json=body, headers=owner).status_code == 200
+    assert history()[0]["downloadUrl"] is None
+
+
 def test_database_out_of_reach_is_explained(client, monkeypatch):
     def refuse(*_, **__):
         raise TimeoutError
@@ -432,34 +489,7 @@ def test_database_out_of_reach_is_explained(client, monkeypatch):
     assert r.status_code == 503 and "Turn on your VPN" in r.json()["message"]
 
 
-class FakeBucket:
-    def __init__(self):
-        self.files, self.broken = {}, False
-
-    def get_paginator(self, _):
-        return self
-
-    def paginate(self, Bucket):
-        if self.broken:
-            raise ConnectionError("unreachable")
-        return [{"Contents": [{"Size": size} for size in self.files.values()]}, {}]
-
-    def upload_file(self, path, bucket, key, ExtraArgs, Callback, Config):
-        self.files[key] = os.path.getsize(path)
-        Callback(self.files[key])
-
-    def delete_object(self, Bucket, Key):
-        self.files.pop(Key, None)
-
-    def generate_presigned_url(self, _, Params, ExpiresIn):
-        return f"https://bucket.example/{Params['Key']}?{Params['ResponseContentDisposition']}"
-
-
-def test_finished_remixes_go_to_the_bucket(client, owner, songs, monkeypatch):
-    bucket = FakeBucket()
-    monkeypatch.setattr(storage, "_client", lambda: bucket)
-    for name in ("R2_ENDPOINT_URL", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"):
-        monkeypatch.setattr(settings, name, "x")
+def test_finished_remixes_go_to_the_bucket(client, owner, songs, bucket):
     folder = remix_worker.remix_path("x").parent
     before = set(folder.glob("*"))
     tracks = [section(songs["a"], 0, 5), section(songs["b"], 0, 5)]
@@ -473,7 +503,9 @@ def test_finished_remixes_go_to_the_bucket(client, owner, songs, monkeypatch):
         return done
 
     done = render()
-    assert done["expiresAt"] is None and done["outputSize"] == sum(bucket.files.values())
+    assert done["outputSize"] == sum(bucket.files.values())
+    days_left = (datetime.fromisoformat(done["expiresAt"]) - datetime.now(UTC)).total_seconds() / 86400
+    assert days_left == pytest.approx(10, abs=0.01)
     assert set(folder.glob("*")) == before  # nothing is left on this machine
     (key,) = bucket.files
     played = client.get(done["mediaUrl"], follow_redirects=False)
@@ -489,17 +521,34 @@ def test_finished_remixes_go_to_the_bucket(client, owner, songs, monkeypatch):
     bucket.files["someone else's file"] = 9_000_000_000
     time.sleep(1.1)
     done = render()
-    assert done["expiresAt"] and client.get(done["mediaUrl"]).status_code == 200
+    assert client.get(done["mediaUrl"], follow_redirects=False).status_code == 200
     assert list(bucket.files) == ["someone else's file"]
     bucket.broken = True
     time.sleep(1.1)
-    assert render()["expiresAt"]
+    assert client.get(render()["mediaUrl"], follow_redirects=False).status_code == 200
 
     bucket.broken = False
     bucket.files.clear()
     time.sleep(1.1)
     render()
     assert len(bucket.files) == 1 and set(folder.glob("*")) == before
+
+    # After 10 days it is gone, and the remix can be made again. Other files are left alone
+    (key,) = bucket.files
+    bucket.files["remixes/my own file.mp3"] = 5
+    bucket.age(key, 9.9)
+    bucket.age("remixes/my own file.mp3", 99)
+    client.portal.call(bucket_cleanup.sweep)
+    assert key in bucket.files
+    bucket.age(key, 10.1)
+    client.portal.call(bucket_cleanup.sweep)
+    assert list(bucket.files) == ["remixes/my own file.mp3"]
+    after = client.get(url, headers=owner).json()
+    assert after["status"] == "draft" and after["mediaUrl"] is None and after["needsRender"]
+    bucket.files.clear()
+
+    render()
+    assert len(bucket.files) == 1
     assert client.delete(url, headers=owner).status_code == 200
     assert not bucket.files
 

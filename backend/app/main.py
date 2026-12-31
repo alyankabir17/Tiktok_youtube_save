@@ -12,7 +12,7 @@ import app.models  # noqa: F401  registers every table
 from app.config import settings
 from app.database import DatabaseUnavailable, init_db
 from app.routers import auth, download, health, history, remix
-from app.tasks import remix_worker, temp_cleanup
+from app.tasks import bucket_cleanup, remix_worker, temp_cleanup
 
 logger = logging.getLogger(__name__)
 
@@ -21,9 +21,10 @@ logger = logging.getLogger(__name__)
 async def lifespan(_: FastAPI):
     await init_db()
     await remix_worker.start()
-    cleanup = asyncio.create_task(temp_cleanup.run())
+    cleanups = [asyncio.create_task(task.run()) for task in (temp_cleanup, bucket_cleanup)]
     yield
-    cleanup.cancel()
+    for cleanup in cleanups:
+        cleanup.cancel()
     await remix_worker.stop()
 
 
@@ -37,6 +38,14 @@ app.add_middleware(
     allow_headers=["*"],
     max_age=3600,
 )
+
+
+@app.middleware("http")
+async def no_guessing_types(request: Request, call_next):
+    """A browser must not run a file as something other than what it is sent as."""
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @app.exception_handler(RequestValidationError)

@@ -1,10 +1,14 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
+from app.database import AsyncSessionLocal
 from app.models.download_history import DownloadHistory
+from app.services import storage
 
 
 async def create_history_entry(
@@ -41,6 +45,36 @@ async def create_history_entry(
     return item
 
 
+def bucket_key(item_id: uuid.UUID) -> str:
+    return f"{storage.DOWNLOADS}{item_id}"
+
+
+async def store_download(item_id: uuid.UUID, path: Path, filename: str) -> None:
+    """Keep a copy in the bucket, so it can be downloaded again from the history."""
+    key = bucket_key(item_id)
+    if not await storage.store(path, key, filename):
+        return
+    try:
+        async with AsyncSessionLocal() as db:
+            found = await db.execute(
+                update(DownloadHistory).where(DownloadHistory.id == item_id).values(status="stored")
+            )
+            await db.commit()
+    except Exception:  # without the note in the history, nobody could find the copy
+        await storage.delete(key)
+        raise
+    if not found.rowcount:  # removed from the history in the meantime
+        await storage.delete(key)
+
+
+def stored_until(item: DownloadHistory) -> datetime | None:
+    """When the copy in the bucket is deleted. None if there is no copy."""
+    if item.status != "stored":
+        return None
+    until = item.downloaded_at + timedelta(days=settings.R2_KEEP_DAYS or 36500)
+    return until if until > datetime.now(UTC) else None
+
+
 async def list_history_for_user(
     db: AsyncSession,
     *,
@@ -67,13 +101,16 @@ async def count_history_for_user(db: AsyncSession, *, user_id: uuid.UUID) -> int
 
 
 async def delete_history_item_for_user(db: AsyncSession, *, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
-    query = delete(DownloadHistory).where(
-        DownloadHistory.id == item_id,
-        DownloadHistory.user_id == user_id,
+    query = (
+        delete(DownloadHistory)
+        .where(DownloadHistory.id == item_id, DownloadHistory.user_id == user_id)
+        .returning(DownloadHistory.status)
     )
-    result = await db.execute(query)
+    status = await db.scalar(query)
     await db.commit()
-    return bool(result.rowcount and result.rowcount > 0)
+    if status == "stored":
+        await storage.delete(bucket_key(item_id))
+    return status is not None
 
 
 async def get_download_stats(db: AsyncSession) -> dict[str, int]:

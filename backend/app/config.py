@@ -25,6 +25,7 @@ class Settings(BaseSettings):
 
     TEMP_DIR: str = "/tmp/downloads"
     MAX_DOWNLOAD_SIZE_MB: int = 500  # of a song added from a file
+    MAX_VIDEO_SIZE_MB: int = 2048  # of one download from a link
     CLEANUP_DELAY_SECONDS: int = 3600
     ANON_RATE_LIMIT_PER_HOUR: int = 30
     AUTH_RATE_LIMIT_PER_HOUR: int = 120
@@ -34,12 +35,13 @@ class Settings(BaseSettings):
     MEDIA_KEEP_HOURS: float = 24  # then songs and remixes are deleted from MEDIA_DIR; 0 keeps them
     REMIX_OWNER_EMAILS: str = ""
 
-    # Optional private Cloudflare R2 bucket. Finished remixes are kept there instead of being deleted.
+    # Optional private Cloudflare R2 bucket for finished remixes and signed-in people's downloads
     R2_ENDPOINT_URL: str = ""
     R2_ACCESS_KEY_ID: str = ""
     R2_SECRET_ACCESS_KEY: str = ""
     R2_BUCKET: str = ""
     R2_MAX_GB: float = 9  # Cloudflare charges above 10 GB; nothing more is added beyond this
+    R2_KEEP_DAYS: float = 10  # then files are deleted from the bucket for good; 0 keeps them
 
     TIKTOK_COOKIE_FILE: str | None = None
     TIKTOK_COOKIES: str | None = None
