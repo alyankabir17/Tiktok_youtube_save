@@ -10,5 +10,7 @@ os.environ["MEDIA_DIR"] = tempfile.mkdtemp(prefix="remix-test-")
 os.environ["TEMP_DIR"] = tempfile.mkdtemp(prefix="remix-test-dl-")
 os.environ["REMIX_OWNER_EMAILS"] = "owner@example.com"
 os.environ["MEDIA_KEEP_HOURS"] = "24"
+for name in ("R2_ENDPOINT_URL", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"):
+    os.environ[name] = ""  # nor the real bucket
 os.environ["SECRET_KEY"] = "only-for-tests-and-long-enough-to-be-accepted"
 os.environ["AUTH_RATE_LIMIT_PER_HOUR"] = os.environ["ANON_RATE_LIMIT_PER_HOUR"] = "1000"

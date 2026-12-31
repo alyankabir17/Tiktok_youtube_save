@@ -1,8 +1,10 @@
+import asyncio
 import shutil
 import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy import exists, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,12 +22,12 @@ from app.models.remix_schemas import (
     SongResponse,
 )
 from app.models.user import User
-from app.services import song_import
+from app.services import song_import, storage
 from app.services.remix_render import tempo_rate
 from app.tasks import remix_worker
 from app.utils.dependencies import get_current_user
 from app.utils.errors import clean_error_message
-from app.utils.media_response import media_response, open_media, sign_media
+from app.utils.media_response import media_file, media_response, read_media_token, sign_media
 
 router = APIRouter(prefix="/api/remix", tags=["remix"])
 
@@ -62,8 +64,11 @@ def _remix_response(remix: Remix) -> RemixResponse:
     if remix.output_file:
         extension = remix.output_file.rsplit(".", 1)[-1]
         result.media_format = extension
-        result.media_url = _media_url(f"remixes/{remix.output_file}", f"{remix.title}.{extension}")
-        result.expires_at = remix_worker.expires_at(remix_worker.remix_path(remix.output_file))
+        stored = storage.in_bucket(remix.output_file)
+        media = remix.output_file if stored else f"remixes/{remix.output_file}"
+        result.media_url = _media_url(media, f"{remix.title}.{extension}")
+        if not stored:
+            result.expires_at = remix_worker.expires_at(remix_worker.remix_path(remix.output_file))
     return result
 
 
@@ -369,7 +374,7 @@ async def delete_remix(remix_id: uuid.UUID, user: User = Depends(remix_owner), d
     await db.delete(remix)
     await db.commit()
     if output:
-        remix_worker.remix_path(output).unlink(missing_ok=True)
+        await remix_worker.delete_output(output)
     return {"success": True}
 
 
@@ -378,5 +383,10 @@ async def delete_remix(remix_id: uuid.UUID, user: User = Depends(remix_owner), d
 
 @router.get("/media/{token}")
 async def get_media(token: str, request: Request, download: bool = False):
-    path, name = open_media(token)
-    return media_response(request, path, name, download)
+    media, name = read_media_token(token)
+    if not storage.in_bucket(media):
+        return media_response(request, media_file(media), name, download)
+    if not settings.r2_enabled:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The storage for finished remixes isn't set up here.")
+    link = await asyncio.to_thread(storage.link, media, name, download)
+    return RedirectResponse(link, headers={"Cache-Control": "no-store"})

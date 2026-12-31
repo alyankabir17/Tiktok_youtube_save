@@ -1,0 +1,13 @@
+[Unit]
+Description=Move VideoSave to Oracle's bigger free server when there is room
+After=docker.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/videosave/repo/backend/deploy/move-up.sh
+
+[Service]
+Type=oneshot
+User=ubuntu
+# Only this script may use the server's Oracle permission: containers can't reach the address that hands it out
+ExecStartPre=+/bin/sh -c 'iptables -C DOCKER-USER -d 169.254.169.254 -p tcp --dport 80 -j REJECT 2>/dev/null || iptables -I DOCKER-USER -d 169.254.169.254 -p tcp --dport 80 -j REJECT'
+ExecStart=/opt/videosave/repo/backend/deploy/move-up.sh
+TimeoutStartSec=10min

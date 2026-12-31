@@ -1,3 +1,12 @@
+{
+	servers {
+		# Only set on a server that sits behind another one, so it sees the real visitor's address
+		trusted_proxies static {$TRUSTED_PROXIES:127.0.0.1/32}
+	}
+}
+
 {$SITE_DOMAIN} {
+	# deploy/move-up.sh puts a file here to pass every request on to the bigger server
+	import /etc/caddy/routes/*.caddy
 	reverse_proxy api:8000
 }

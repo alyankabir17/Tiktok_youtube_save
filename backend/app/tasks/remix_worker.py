@@ -2,7 +2,8 @@
 
 State lives in the database, so work that was interrupted by a restart is picked up again.
 Only live percentages are kept in memory. Media files are temporary: they are deleted
-MEDIA_KEEP_HOURS after a song was imported or last used, or a remix was made.
+MEDIA_KEEP_HOURS after a song was imported or last used, or a remix was made. With an R2 bucket,
+finished remixes are kept there instead.
 """
 
 import asyncio
@@ -19,7 +20,7 @@ from sqlalchemy import case, select, update
 from app.config import settings
 from app.database import AsyncSessionLocal
 from app.models.remix import Remix, RemixTrack, Song
-from app.services import media_tools, remix_render, song_import
+from app.services import media_tools, remix_render, song_import, storage
 from app.utils.errors import clean_error_message
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,14 @@ def expires_at(path: Path) -> datetime | None:
     if settings.MEDIA_KEEP_HOURS <= 0 or not path.is_file():
         return None
     return datetime.fromtimestamp(path.stat().st_mtime + settings.MEDIA_KEEP_HOURS * 3600, UTC)
+
+
+async def delete_output(name: str) -> None:
+    """Delete a finished remix, wherever it is kept."""
+    if storage.in_bucket(name):
+        await storage.delete(name)
+    else:
+        remix_path(name).unlink(missing_ok=True)
 
 
 def enqueue_song(song_id: uuid.UUID) -> None:
@@ -154,17 +163,21 @@ async def _render_remix(remix_id: uuid.UUID) -> None:
             sections, output, remix.output_format == "mp4", lambda percent: progress.__setitem__(remix_id, percent)
         )
         media = await media_tools.probe(output)
+        size = output.stat().st_size
+        kept_as = await storage.store(output)
         await _set(
             Remix,
             remix_id,
             status="ready",
-            output_file=output.name,
-            output_size=output.stat().st_size,
+            output_file=kept_as,
+            output_size=size,
             output_duration=media.duration,
             needs_render=False,
         )
-        if remix.output_file and remix.output_file != output.name:
-            remix_path(remix.output_file).unlink(missing_ok=True)
+        if kept_as != output.name:
+            output.unlink(missing_ok=True)
+        if remix.output_file and remix.output_file != kept_as:
+            await delete_output(remix.output_file)
     except Exception as exc:
         logger.exception("Render of remix %s failed", remix_id)
         await _set(Remix, remix_id, status="failed", error=clean_error_message(exc)[:500])

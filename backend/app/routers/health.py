@@ -18,5 +18,6 @@ async def health() -> dict[str, str]:
         "status": "ok",
         "version": "1.0.0",
         "commit": os.getenv("APP_COMMIT", ""),  # shows which push is live
+        "server": os.getenv("SERVER_NAME", ""),  # and which server answered
         "timestamp": datetime.now(UTC).isoformat(),
     }

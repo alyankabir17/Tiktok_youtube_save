@@ -8,8 +8,10 @@ services:
       - "443:443"
     environment:
       SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in .env}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1/32}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${CADDY_ROUTES:-caddy_routes}:/etc/caddy/routes:ro
       - caddy_data:/data
     depends_on:
       - api
@@ -61,6 +63,7 @@ services:
       retries: 10
 
 volumes:
+  caddy_routes:
   media_data:
   postgres_data:
   caddy_data:

@@ -6,7 +6,8 @@ Save videos and audio from TikTok, YouTube, Instagram and Vimeo, and mix songs t
 - Optional account with a download history
 - **Remix**: bring in songs from YouTube or from files on your computer, cut and order them on a timeline, and
   export one mix. Only the accounts you list can use it
-- Media is never stored in the database. Downloads are deleted after 1 hour, songs and remixes after 24 hours
+- Media is never stored in the database. Downloads are deleted after 1 hour, songs and remixes after 24 hours.
+  With a Cloudflare R2 bucket, finished remixes are kept until you delete them
 
 Videos with copy protection (DRM) can't be downloaded.
 
@@ -62,6 +63,7 @@ Every backend setting is explained in [backend/.env.example](backend/.env.exampl
 | `DATABASE_URL` | The PostgreSQL connection |
 | `ALLOWED_ORIGINS` | The websites that may use the API |
 | `REMIX_OWNER_EMAILS` | The accounts that may use Remix. Create the account first, then list its email |
+| `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Optional private Cloudflare R2 bucket for finished remixes. Nothing is added beyond `R2_MAX_GB` (9), because Cloudflare charges above 10 GB |
 | `YOUTUBE_COOKIE_FILE` | A `cookies.txt` for when YouTube asks to sign in |
 
 ## Check your changes
@@ -109,6 +111,13 @@ docker compose up -d --build   # also updates the database tables
 Every push to `main` runs the backend tests on GitHub. When they pass, the server installs that commit by itself
 within a few minutes, and goes back to the previous version if the new one doesn't start.
 `/api/health` shows the commit that is live. On the server, `journalctl -u videosave-update` shows what happened.
+
+### Moving to the bigger Oracle server
+
+`backend/deploy/move-up.sh` runs on the small server and asks Oracle for the bigger free ARM server every five minutes.
+When there is room, it creates the server, installs VideoSave there and passes visitors on to it. The API address stays
+the same, and the small server takes over again if the bigger one stops answering.
+`/api/health` shows `"server": "big"` once it has moved, and `journalctl -u videosave-move` on the small server shows what happened.
 
 The frontend is a static site: `npm run build` writes it to `frontend/dist`. Set `VITE_API_URL` to the address of
 the API when building, and add the address of the site to `ALLOWED_ORIGINS`.

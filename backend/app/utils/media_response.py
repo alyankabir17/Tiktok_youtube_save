@@ -28,15 +28,20 @@ def sign_media(relative_path: str, filename: str) -> str:
     )
 
 
-def open_media(token: str) -> tuple[Path, str]:
+def read_media_token(token: str) -> tuple[str, str]:
+    """What the link is for, and the name to download it under."""
     try:
         data = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        path, name = settings.media_path / data["media"], data["name"]
+        return data["media"], data["name"]
     except (jwt.InvalidTokenError, KeyError) as exc:
         raise HTTPException(403, "This link has expired. Refresh the page.") from exc
+
+
+def media_file(relative_path: str) -> Path:
+    path = settings.media_path / relative_path
     if not path.is_file():
         raise HTTPException(404, "This file has been deleted. Import the song or make the remix again.")
-    return path, name
+    return path
 
 
 def media_response(request: Request, path: Path, filename: str, download: bool) -> Response:

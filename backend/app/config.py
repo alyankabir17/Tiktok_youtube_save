@@ -34,6 +34,13 @@ class Settings(BaseSettings):
     MEDIA_KEEP_HOURS: float = 24  # then songs and remixes are deleted from MEDIA_DIR; 0 keeps them
     REMIX_OWNER_EMAILS: str = ""
 
+    # Optional private Cloudflare R2 bucket. Finished remixes are kept there instead of being deleted.
+    R2_ENDPOINT_URL: str = ""
+    R2_ACCESS_KEY_ID: str = ""
+    R2_SECRET_ACCESS_KEY: str = ""
+    R2_BUCKET: str = ""
+    R2_MAX_GB: float = 9  # Cloudflare charges above 10 GB; nothing more is added beyond this
+
     TIKTOK_COOKIE_FILE: str | None = None
     TIKTOK_COOKIES: str | None = None
     YOUTUBE_COOKIE_FILE: str | None = None
@@ -69,6 +76,10 @@ class Settings(BaseSettings):
     @property
     def media_path(self) -> Path:
         return Path(self.MEDIA_DIR).resolve()
+
+    @property
+    def r2_enabled(self) -> bool:
+        return all((self.R2_ENDPOINT_URL, self.R2_ACCESS_KEY_ID, self.R2_SECRET_ACCESS_KEY, self.R2_BUCKET))
 
     @property
     def remix_owners(self) -> set[str]:

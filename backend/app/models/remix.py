@@ -57,6 +57,7 @@ class Remix(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft", server_default="draft")
     error: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # The last finished render. It is kept while the remix is edited; needs_render marks it out of date.
+    # A file name in MEDIA_DIR, or "r2:<file name>" when it is in the bucket (services/storage.py)
     output_file: Mapped[str | None] = mapped_column(String(100), nullable=True)
     output_size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     output_duration: Mapped[float | None] = mapped_column(Float, nullable=True)

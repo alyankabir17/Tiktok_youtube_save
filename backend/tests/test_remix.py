@@ -14,9 +14,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 
 from alembic import command
+from app.config import settings
 from app.database import engine
 from app.main import app
-from app.services import media_tools, remix_render, song_import
+from app.services import media_tools, remix_render, song_import, storage
 from app.services.remix_render import Section
 from app.tasks import remix_worker
 from app.utils.errors import clean_error_message
@@ -429,6 +430,78 @@ def test_database_out_of_reach_is_explained(client, monkeypatch):
     monkeypatch.setattr(engine.sync_engine.dialect, "connect", refuse)
     r = client.post("/api/auth/login", json={"email": "a@b.co", "password": "secret123"})
     assert r.status_code == 503 and "Turn on your VPN" in r.json()["message"]
+
+
+class FakeBucket:
+    def __init__(self):
+        self.files, self.broken = {}, False
+
+    def get_paginator(self, _):
+        return self
+
+    def paginate(self, Bucket):
+        if self.broken:
+            raise ConnectionError("unreachable")
+        return [{"Contents": [{"Size": size} for size in self.files.values()]}, {}]
+
+    def upload_file(self, path, bucket, key, ExtraArgs, Callback, Config):
+        self.files[key] = os.path.getsize(path)
+        Callback(self.files[key])
+
+    def delete_object(self, Bucket, Key):
+        self.files.pop(Key, None)
+
+    def generate_presigned_url(self, _, Params, ExpiresIn):
+        return f"https://bucket.example/{Params['Key']}?{Params['ResponseContentDisposition']}"
+
+
+def test_finished_remixes_go_to_the_bucket(client, owner, songs, monkeypatch):
+    bucket = FakeBucket()
+    monkeypatch.setattr(storage, "_client", lambda: bucket)
+    for name in ("R2_ENDPOINT_URL", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"):
+        monkeypatch.setattr(settings, name, "x")
+    folder = remix_worker.remix_path("x").parent
+    before = set(folder.glob("*"))
+    tracks = [section(songs["a"], 0, 5), section(songs["b"], 0, 5)]
+    body = {"title": "Kept", "outputFormat": "mp3", "tracks": tracks}
+    url = f"/api/remix/remixes/{client.post('/api/remix/remixes', json=body, headers=owner).json()['id']}"
+
+    def render():
+        client.post(f"{url}/render", headers=owner)
+        done = wait(client, owner, url, RENDERING)
+        assert done["status"] == "ready", done
+        return done
+
+    done = render()
+    assert done["expiresAt"] is None and done["outputSize"] == sum(bucket.files.values())
+    assert set(folder.glob("*")) == before  # nothing is left on this machine
+    (key,) = bucket.files
+    played = client.get(done["mediaUrl"], follow_redirects=False)
+    assert played.status_code == 307 and key in played.headers["location"] and "inline" in played.headers["location"]
+    saved = client.get(done["mediaUrl"] + "?download=true", follow_redirects=False)
+    assert "attachment" in saved.headers["location"] and "Kept.mp3" in saved.headers["location"]
+
+    time.sleep(1.1)  # names have a time in seconds
+    render()
+    assert len(bucket.files) == 1 and key not in bucket.files  # replaced
+
+    # A full or unreachable bucket leaves the file here, for the usual time
+    bucket.files["someone else's file"] = 9_000_000_000
+    time.sleep(1.1)
+    done = render()
+    assert done["expiresAt"] and client.get(done["mediaUrl"]).status_code == 200
+    assert list(bucket.files) == ["someone else's file"]
+    bucket.broken = True
+    time.sleep(1.1)
+    assert render()["expiresAt"]
+
+    bucket.broken = False
+    bucket.files.clear()
+    time.sleep(1.1)
+    render()
+    assert len(bucket.files) == 1 and set(folder.glob("*")) == before
+    assert client.delete(url, headers=owner).status_code == 200
+    assert not bucket.files
 
 
 def test_files_are_deleted_after_a_while(client, owner, songs):
