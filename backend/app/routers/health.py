@@ -1,3 +1,4 @@
+import os
 from datetime import UTC, datetime
 
 from fastapi import APIRouter
@@ -16,5 +17,6 @@ async def health() -> dict[str, str]:
     return {
         "status": "ok",
         "version": "1.0.0",
+        "commit": os.getenv("APP_COMMIT", ""),  # shows which push is live
         "timestamp": datetime.now(UTC).isoformat(),
     }

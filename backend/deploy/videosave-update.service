@@ -1,0 +1,10 @@
+[Unit]
+Description=Install the newest tested VideoSave version from GitHub
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+ExecStart=/opt/videosave/repo/backend/deploy/auto-update.sh
+TimeoutStartSec=40min

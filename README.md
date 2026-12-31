@@ -95,12 +95,20 @@ DESIGN.md           the design rules
 
 ## Put it online
 
-`backend/docker-compose.yml` runs the API, PostgreSQL and HTTPS (Caddy). Fill in `backend/.env`, then:
+`backend/docker-compose.yml` runs the API and HTTPS (Caddy). Fill in `backend/.env`, then run the commands below.
+The database can be Supabase, or PostgreSQL on the same server: add `--profile local-db` for that.
+Turn Remix on (`REMIX_OWNER_EMAILS`) in only one place per database.
 
 ```bash
 cd backend
 docker compose up -d --build   # also updates the database tables
 ```
+
+### Automatic updates
+
+Every push to `main` runs the backend tests on GitHub. When they pass, the server installs that commit by itself
+within a few minutes, and goes back to the previous version if the new one doesn't start.
+`/api/health` shows the commit that is live. On the server, `journalctl -u videosave-update` shows what happened.
 
 The frontend is a static site: `npm run build` writes it to `frontend/dist`. Set `VITE_API_URL` to the address of
 the API when building, and add the address of the site to `ALLOWED_ORIGINS`.

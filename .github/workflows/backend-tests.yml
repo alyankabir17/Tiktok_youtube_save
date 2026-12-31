@@ -1,0 +1,32 @@
+# The server only installs commits whose "backend-tests" job passed (backend/deploy/auto-update.sh).
+name: Backend tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  backend-tests:
+    name: backend-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: remix_test
+        ports: ["55432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the server image
+        run: docker build -t videosave-api backend
+      # In the real image, because its FFmpeg is older than the one on most laptops
+      - name: Run the tests inside it
+        run: >
+          docker run --rm --network host -u root
+          -v "$PWD/backend/tests:/app/tests:ro" -v "$PWD/backend/requirements-dev.txt:/app/requirements-dev.txt:ro"
+          videosave-api
+          sh -c "pip install -q --root-user-action=ignore -r requirements-dev.txt && python -m pytest -q -p no:cacheprovider"

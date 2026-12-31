@@ -275,6 +275,9 @@ async def _resume_when_possible() -> None:
 
 
 async def start() -> None:
+    global _songs, _remixes
+    # A queue belongs to the event loop that first waits on it, so each start needs new ones
+    _songs, _remixes = asyncio.Queue(), asyncio.Queue()
     if not settings.remix_owners:
         return
     loops = (_resume_when_possible, _song_loop, _remix_loop, _cleanup_loop)
