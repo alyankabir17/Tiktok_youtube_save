@@ -11,10 +11,14 @@ const SITES: [string, Platform][] = [
   ["tiktok.com", "tiktok"],
   ["youtube.com", "youtube"],
   ["youtu.be", "youtube"],
+  ["youtube-nocookie.com", "youtube"],
   ["instagram.com", "instagram"],
   ["instagr.am", "instagram"],
   ["vimeo.com", "vimeo"],
 ];
+
+/** The link inside a pasted text. Apps can copy a whole sentence around it. */
+export const findLink = (text: string) => (/\s/.test(text.trim()) && text.match(/https?:\/\/\S+/i)?.[0]) || text;
 
 /** The site a link belongs to. The backend checks the link again before it opens anything. */
 export function detectPlatform(link: string): Platform | null {

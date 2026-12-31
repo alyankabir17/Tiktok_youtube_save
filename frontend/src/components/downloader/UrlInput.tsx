@@ -2,7 +2,7 @@ import type { FormEvent, RefObject } from "react";
 import { AlertCircle, Clipboard } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useLocation } from "wouter";
-import { detectPlatform, PLATFORM_NAMES, type Platform } from "@/lib/utils/url-validator";
+import { detectPlatform, findLink, PLATFORM_NAMES, type Platform } from "@/lib/utils/url-validator";
 
 interface Props {
   ref: RefObject<HTMLInputElement | null>;
@@ -17,7 +17,8 @@ interface Props {
 export function UrlInput({ ref, platform, url, onChange, onSubmit, loading, error }: Props) {
   const [, navigate] = useLocation();
 
-  const handleChange = (value: string) => {
+  const handleChange = (text: string) => {
+    const value = findLink(text);
     onChange(value);
     const detected = detectPlatform(value);
     if (detected && detected !== platform) navigate(`/${detected}`, { state: { url: value } }); // each site has its own page

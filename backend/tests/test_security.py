@@ -19,10 +19,11 @@ from app.main import app
 from app.middleware import rate_limiter
 from app.models.user import User
 from app.routers import download
-from app.services import auth_service, youtube, ytdlp
+from app.services import auth_service, instagram,youtube, ytdlp
 from app.tasks import temp_cleanup
 from app.utils.cookie_helper import cookie_options
 from app.utils.errors import GENERIC, clean_error_message
+from app.utils.url_parser import video_link
 
 SECRET = "x" * 40
 
@@ -210,3 +211,79 @@ def test_an_unknown_email_takes_as_long_as_a_known_one():
 
 def test_files_are_not_run_as_something_else(client):
     assert client.get("/api/health").headers["x-content-type-options"] == "nosniff"
+
+
+def test_instagram_share_links_lead_to_the_post(monkeypatch):
+    opened = []
+
+    def leads_to(target):
+        monkeypatch.setattr(instagram, "_forwards_to", lambda path: opened.append(path) or target)
+        return asyncio.run(instagram._open_share_link("https://www.instagram.com/share/FXabc-1?x=1"))
+
+    assert leads_to("https://www.instagram.com/reel/Dh_n-1/?evlk=abc&utm_source=x") == "https://www.instagram.com/reel/Dh_n-1/"
+    assert leads_to("https://www.instagram.com/someone/p/Dh1/") == "https://www.instagram.com/someone/p/Dh1/"
+    assert opened == ["/share/FXabc-1"] * 2
+    for elsewhere in (
+        "", "http://127.0.0.1/reel/a", "https://evil.com/reel/a", "https://www.instagram.com.evil.com/reel/a",
+        "https://evil.com/?https://www.instagram.com/reel/a", "https://www.instagram.com/accounts/login/",
+    ):  # fmt: skip
+        with pytest.raises(RuntimeError, match="copy its link"):
+            leads_to(elsewhere)
+    opened.clear()
+    direct = "https://www.instagram.com/reel/abc/"
+    assert asyncio.run(instagram._open_share_link(direct)) == direct and not opened
+
+
+IG, TT, YT = "https://www.instagram.com", "https://www.tiktok.com", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+
+@pytest.mark.parametrize(
+    "pasted,link",
+    [
+        ("https://www.instagram.com/reel/AB-c_1/?igsh=x", f"{IG}/reel/AB-c_1/"),
+        ("instagram.com/some.user/p/ABc1?img_index=2", f"{IG}/p/ABc1/"),
+        ("https://m.instagram.com/reels/ABc1", f"{IG}/reels/ABc1/"),
+        ("https://instagr.am/p/ABc1/", f"{IG}/p/ABc1/"),
+        ("https://www.instagram.com/tv/ABc1/", f"{IG}/tv/ABc1/"),
+        ("https://www.instagram.com/share/reel/ABc1/?x=1", f"{IG}/share/reel/ABc1/"),
+        ("https://l.instagram.com/?u=https%3A%2F%2Fwww.instagram.com%2Freel%2FABc1&e=x", f"{IG}/reel/ABc1/"),
+        ("https://www.instagram.com/s/aGlnaGxpZ2h0OjE3OTAw?x=1", f"{IG}/stories/highlights/17900/"),
+        ("https://www.instagram.com/stories/some.user/123/?x=1", f"{IG}/stories/some.user/123/"),
+        ("https://www.tiktok.com/@a.b/video/123?is_from_webapp=1", f"{TT}/@a.b/video/123"),
+        ("https://tiktok.com/@a/photo/123", f"{TT}/@a/video/123"),
+        ("https://m.tiktok.com/v/123.html?x=1", f"{TT}/@/video/123"),
+        ("https://www.tiktok.com/embed/v2/123", f"{TT}/@/video/123"),
+        ("https://lite.tiktok.com/t/ZTa1/", f"{TT}/t/ZTa1/"),
+        ("https://vm.tiktok.com/ZMa1/", "https://vm.tiktok.com/ZMa1/"),
+        ("Look at this! https://vt.tiktok.com/ZSa1/ on TikTok", "https://vt.tiktok.com/ZSa1/"),
+        ("https://www.youtube.com/watch?list=PL1&v=dQw4w9WgXcQ&t=4s", YT),
+        ("HTTPS://YouTu.be/dQw4w9WgXcQ?si=a", YT),
+        ("youtube.com/shorts/dQw4w9WgXcQ?feature=share", YT),
+        ("https://www.youtube.com/live/dQw4w9WgXcQ", YT),
+        ("https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=a", YT),
+        ("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0", YT),
+        ("https://www.youtube.com/attribution_link?a=x&u=%2Fwatch%3Fv%3DdQw4w9WgXcQ%26f%3D1", YT),
+        ("https://www.youtube.com/playlist?list=PL_1-a&si=x", "https://www.youtube.com/playlist?list=PL_1-a"),
+        ("https://vimeo.com/123/abc?share=copy", "https://vimeo.com/123/abc?share=copy"),
+    ],
+)
+def test_every_kind_of_link_is_understood(pasted, link):
+    assert video_link(pasted) == link
+    assert video_link(link) == link
+
+
+@pytest.mark.parametrize(
+    "pasted",
+    [
+        "", "hello", "https://", "ftp://www.tiktok.com/@a/video/1", "http://127.0.0.1/reel/a", "https://evil.com/tiktok.com",
+        "https://nottiktok.com/@a/video/1", "https://www.instagram.com/some.user/", "https://www.instagram.com/s/!!/",
+        "https://www.instagram.com/reels/audio/1/", "https://l.instagram.com/?u=http%3A%2F%2F127.0.0.1%2Freel%2Fa",
+        "https://l.instagram.com/?u=https%3A%2F%2Fl.instagram.com%2F", "https://l.instagram.com/",
+        "https://www.tiktok.com/@a", "https://www.tiktok.com/@a/live", "https://www.tiktok.com/music/x-1",
+        "https://www.youtube.com/@a", "https://www.youtube.com/watch?v=short", "https://consent.youtube.com/m?continue=http://127.0.0.1/",
+        "https://www.youtube.com/attribution_link?u=http://127.0.0.1/", "http://[bad",
+    ],
+)  # fmt: skip
+def test_other_links_are_refused(pasted):
+    with pytest.raises(ValueError):
+        video_link(pasted)

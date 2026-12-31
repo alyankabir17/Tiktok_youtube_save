@@ -8,6 +8,10 @@ logger = logging.getLogger(__name__)
 GENERIC = "An error occurred while processing the video. Please check the link and try again."
 
 KNOWN = [
+    (
+        ("ip address is blocked",),
+        "TikTok doesn't show this video to our server. It may be private, removed, or limited to some countries.",
+    ),
     (("private video", "is private", "empty media response"), "This video is private, restricted, or requires login."),
     (
         ("not a bot",),
@@ -15,7 +19,7 @@ KNOWN = [
         "Export fresh YouTube cookies to cookies.txt, then try again.",
     ),
     (
-        ("sign in to confirm", "please sign in", "login required", "401: unauthorized"),
+        ("sign in to confirm", "please sign in", "need to log in", "login required", "401: unauthorized"),
         "This video requires authentication or sign-in.",
     ),
     (

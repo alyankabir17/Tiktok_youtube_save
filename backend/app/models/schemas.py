@@ -11,19 +11,10 @@ from pydantic import (
     field_validator,
 )
 
-from app.utils.url_parser import detect_platform
+from app.utils.url_parser import video_link
 
 
-def _check_url(value: str) -> str:
-    link = value.strip()
-    if "://" not in link:
-        link = f"https://{link}"
-    if not detect_platform(link):
-        raise ValueError("Only TikTok, YouTube, Instagram and Vimeo links are supported.")
-    return link
-
-
-VideoUrl = Annotated[str, Field(max_length=2000), AfterValidator(_check_url)]
+VideoUrl = Annotated[str, Field(max_length=2000), AfterValidator(video_link)]
 Email = Annotated[
     str, StringConstraints(strip_whitespace=True, to_lower=True, max_length=255, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ]
